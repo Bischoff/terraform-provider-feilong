@@ -8,6 +8,7 @@ package provider
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"strconv"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	// (see https://discuss.hashicorp.com/t/terraform-plugin-framework-what-is-the-replacement-for-waitforstate-or-retrycontext/45538)
 	oldresource "github.com/hashicorp/terraform-plugin-sdk/v2/helper/resource"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -25,6 +27,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 
@@ -455,8 +458,15 @@ func (guest *FeilongGuest) Update(ctx context.Context, req resource.UpdateReques
 	oldUserid := state.UserId.ValueString()
 	newUserid := data.UserId.ValueString()
 	if newUserid != oldUserid {
-		resp.Diagnostics.AddError("Immutable Value", fmt.Sprintf("Cannot change userid \"%s\" to \"%s\"", oldUserid, newUserid))
-		return
+		if strings.ToUpper(newUserid) == strings.ToUpper(oldUserid) {
+			// do not rename if value equal but a different case
+			tflog.Info(ctx, "Not renaming userid " + oldUserid + " to equal value " + newUserid)
+		} else {
+			resp.Diagnostics.Append(renameGuest(ctx, client, oldUserid, newUserid, &resp.State)...)
+			if resp.Diagnostics.HasError() {
+				return
+			}
+		}
 	}
 
 	// Address vCPUs changes
@@ -653,6 +663,71 @@ func convertToMegabytes(sizeWithUnit string) (int, error) {
 			return 0, errors.New("Unit must be one of B K M G T")
 	}
 	return size, nil
+}
+
+// same rule as Feilong
+var validUserid = regexp.MustCompile(`^[a-zA-Z0-9]{1,8}$`)
+
+// Rename a guest, stopping it before and starting it again after if it was running
+func renameGuest(ctx context.Context, client *feilong.Client, oldUserid string, newUserid string,
+		 state *tfsdk.State) diag.Diagnostics {
+	var diags diag.Diagnostics
+
+	// check the new userid before stopping the guest
+	if !validUserid.MatchString(newUserid) {
+		diags.AddError("Invalid Value", fmt.Sprintf("Cannot change userid \"%s\" to \"%s\": 1 to 8 letters or digits expected", oldUserid, newUserid))
+		return diags
+	}
+
+	// the guest must be powered off to be renamed
+	powerState, err := client.GetGuestPowerState(oldUserid)
+	if err != nil {
+		diags.AddError("Power State Querying Error", fmt.Sprintf("Got error: %s", err))
+		return diags
+	}
+	wasOn := powerState.Output == "on"
+	if wasOn {
+		err = client.SoftStopGuest(oldUserid)
+		if err != nil {
+			diags.AddError("Shutdown Error", fmt.Sprintf("Got error: %s", err))
+			return diags
+		}
+	}
+
+	renameParams := feilong.RenameGuestParams {
+		NewUserId:	newUserid,
+	}
+	result, err := client.RenameGuest(oldUserid, &renameParams)
+	if err != nil {
+		diags.AddError("Renaming Error", fmt.Sprintf("Got error: %s", err))
+		return diags
+	}
+	tflog.Info(ctx, "Renamed userid " + result.Output.OldUserId + " to " + result.Output.NewUserId)
+
+	// the guest is renamed: the state must follow, even if a later step fails
+	diags.Append(state.SetAttribute(ctx, path.Root("userid"), newUserid)...)
+	if diags.HasError() {
+		return diags
+	}
+
+	if wasOn {
+		err = client.StartGuest(newUserid)
+		if err != nil {
+			diags.AddError("Startup Error", fmt.Sprintf("Got error: %s", err))
+			return diags
+		}
+
+		// wait until the guest is up again
+		var macAddress string
+		var ipAddress string
+		err = waitForLease(ctx, client, newUserid, &macAddress, &ipAddress)
+		if err != nil {
+			diags.AddError("Error Waiting for an IP Address", fmt.Sprintf("Got error: %s", err))
+			return diags
+		}
+	}
+
+	return diags
 }
 
 const waitingMsg string = "Still waiting for IP address"
