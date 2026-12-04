@@ -393,6 +393,26 @@ func feilongGuestUpdate(ctx context.Context, d *schema.ResourceData, meta any) d
 	client := meta.(*apiClient).Client
 	userid := d.Get("userid").(string)
 
+	// Refuse changes that cannot be applied, before changing anything
+	diags := refuseChanges(d, []immutableAttribute {
+		{ "name", "name of the resource" },
+		// we could reapply a different image, but then all the user data would be lost
+		{ "image", "image used to install the system" },
+		{ "os_version", "operating system version used to configure the network" },
+		// TODO: address changes to first network interface
+		{ "adapter_address", "virtual device address of main interface" },
+		{ "method", "network method of main interface" },
+		{ "ip", "IP address of main interface" },
+		{ "dns_servers", "DNS servers of main interface" },
+		{ "gateway", "gateway of main interface" },
+		{ "network", "network of main interface" },
+		// we could redeploy, but then all the user data would be lost
+		{ "cloudinit_params", "cloud-init parameters used to install the system" },
+	})
+	if diags != nil {
+		return diags
+	}
+
 	// Address userid changes
 	if d.HasChange("userid") {
 		oldValue, _ := d.GetChange("userid")
@@ -482,23 +502,6 @@ func feilongGuestUpdate(ctx context.Context, d *schema.ResourceData, meta any) d
 		}
 	}
 
-	// Address image changes
-	if d.HasChange("image") {
-		oldValue, newValue := d.GetChange("image")
-		oldImage := oldValue.(string)
-		newImage := newValue.(string)
-		// we could reapply a different image, but then all the user data would be lost
-		d.Set("image", oldImage)
-		return diag.Errorf("Cannot change image used to install the system from \"%s\" to \"%s\"", oldImage, newImage)
-	}
-
-	// TODO: address changes to first network interface:
-	//       * adapter VDev
-	//	 * OS version
-	//	 * initialization method
-	//       * IP address
-	//       * etc.
-
 	// Address desired MAC changes
 	if d.HasChange("mac") {
 		oldValue, newValue := d.GetChange("mac")
@@ -524,16 +527,6 @@ func feilongGuestUpdate(ctx context.Context, d *schema.ResourceData, meta any) d
 		// we could delete the network interface and create a new one, but then it would not be same interface anymore
 		d.Set("vswitch", oldVSwitch)
 		return diag.Errorf("Cannot change virtual switch of main interface from \"%s\" to \"%s\"", oldVSwitch, newVSwitch)
-	}
-
-	// Address cloud-init parameter changes
-	if d.HasChange("cloudinit_params") {
-		oldValue, newValue := d.GetChange("cloudinit_params")
-		oldCloudinitParams := oldValue.(string)
-		newCloudinitParams := newValue.(string)
-		// we could redeploy, but then all the user data would be lost
-		d.Set("cloudinit_params", oldCloudinitParams)
-		return diag.Errorf("Cannot change cloud-init parameters used to install the system from \"%s\" to \"%s\"", oldCloudinitParams, newCloudinitParams)
 	}
 
 	return nil

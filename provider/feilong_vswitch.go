@@ -296,14 +296,25 @@ func feilongVSwitchUpdate(ctx context.Context, d *schema.ResourceData, meta any)
 	client := meta.(*apiClient).Client
 	vswitch := d.Get("vswitch").(string)
 
-// TODO
-// name			Arbitrary name for the resource
-// vswitch		Virtual switch name for z/VM
-// real_device		Real device number
-// controller		Controller
-// connection_type	Connection type (CONNECT, DISCONNECT, or NOUPLINK)
-// network_type		Network type (IP or ETHERNET)
-// router		Router role (NONROUTER or PRIROUTER)
+	// Refuse changes that cannot be applied, before changing anything
+	// (Feilong can only grant or revoke users and set their VLAN id)
+	diags := refuseChanges(d, []immutableAttribute {
+		{ "name", "name of the resource" },
+		{ "vswitch", "virtual switch name" },
+		{ "real_device", "real device number" },
+		{ "controller", "controller" },
+		{ "connection_type", "connection type" },
+		{ "network_type", "network type" },
+		{ "router", "router role" },
+		{ "port_type", "port type" },
+		{ "gvrp", "GVRP protocol" },
+		{ "queue_mem", "QDIO buffer size" },
+		{ "native_vlan_id", "native VLAN identifier" },
+		{ "persist", "permanence" },
+	})
+	if diags != nil {
+		return diags
+	}
 
 	// Address VLAN id changes
 	if d.HasChange("vlan_id") {
@@ -331,13 +342,6 @@ func feilongVSwitchUpdate(ctx context.Context, d *schema.ResourceData, meta any)
 			tflog.Info(ctx, "Changed VLAN id for " + user + " from " + strconv.Itoa(oldVLANid) + " to " + strconv.Itoa(newVLANid))
 		}
 	}
-
-// TODO
-// port_type		Port type (ACCESS or TRUNK)
-// gvrp			Whether to use GVRP protocol (GVRP or NOGVRP)
-// queue_mem		QDIO buffer size in megabytes
-// native_vlan_id	Native VLAN identifier
-// persist		Whether virtual switch is permanent
 
 	return nil
 }

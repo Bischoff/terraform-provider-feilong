@@ -2,6 +2,7 @@
 
 BUGS:
  * plan and destroy failed when the guest was deleted outside of Terraform
+ * changes that cannot be applied were silently accepted, they are now refused
  * vswitch attributes chosen by z/VM caused permanent differences
 
 FEATURES:

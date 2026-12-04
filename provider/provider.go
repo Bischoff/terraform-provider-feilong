@@ -9,6 +9,7 @@ package provider
 import (
 	"fmt"
 
+	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 
 	"github.com/Bischoff/feilong-client-go"
@@ -80,4 +81,26 @@ func providerConfigure(d *schema.ResourceData) (any, error) {
 	}
 
 	return &apiClient{*client, localUser}, nil
+}
+
+
+// For internal use
+
+// An attribute that cannot be changed after creation, with its description for the error messages
+type immutableAttribute struct {
+	key		string
+	description	string
+}
+
+// Refuse a change to any of these attributes. To be called before anything is changed:
+// the previous state is kept, otherwise the refused values would be saved into the state.
+func refuseChanges(d *schema.ResourceData, attributes []immutableAttribute) diag.Diagnostics {
+	for _, attribute := range attributes {
+		if d.HasChange(attribute.key) {
+			oldValue, newValue := d.GetChange(attribute.key)
+			d.Partial(true)
+			return diag.Errorf("Cannot change %s from \"%v\" to \"%v\"", attribute.description, oldValue, newValue)
+		}
+	}
+	return nil
 }
