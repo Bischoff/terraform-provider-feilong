@@ -1,3 +1,9 @@
+## 0.0.11 - (unreleased)
+
+BUGS:
+ * update base library to version 0.1.8
+
+
 ## 0.0.10 - 2026-11-01
 
 BUGS:
