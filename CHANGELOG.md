@@ -1,5 +1,8 @@
 ## 0.1.0 - (unreleased)
 
+BUGS:
+ * plan and destroy failed when the guest was deleted outside of Terraform
+
 FEATURES:
  * update base library to version 0.1.9
 
