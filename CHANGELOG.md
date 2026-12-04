@@ -2,6 +2,7 @@
 
 BUGS:
  * plan and destroy failed when the guest was deleted outside of Terraform
+ * vswitch attributes chosen by z/VM caused permanent differences
 
 FEATURES:
  * update base library to version 0.1.9

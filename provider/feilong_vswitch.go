@@ -49,6 +49,7 @@ func feilongVSwitch() *schema.Resource {
 				Description:	"Controller",
 				Type:		schema.TypeString,
 				Optional:	true,
+				Computed:	true,
 			},
 			"connection_type": {
 				Description:	"Connection type (CONNECT, DISCONNECT, or NOUPLINK)",
@@ -59,6 +60,7 @@ func feilongVSwitch() *schema.Resource {
 				Description:	"Network type (IP or ETHERNET)",
 				Type:		schema.TypeString,
 				Optional:	true,
+				Computed:	true,
 			},
 			"router": {
 				Description:	"Router role (NONROUTER or PRIROUTER)",
@@ -79,16 +81,19 @@ func feilongVSwitch() *schema.Resource {
 				Description:	"Whether to use GVRP protocol (GVRP or NOGVRP)",
 				Type:		schema.TypeString,
 				Optional:	true,
+				Computed:	true,
 			},
 			"queue_mem": {
 				Description:	"QDIO buffer size in megabytes",
 				Type:		schema.TypeInt,
 				Optional:	true,
+				Computed:	true,
 			},
 			"native_vlan_id": {
 				Description:	"Native VLAN identifier",
 				Type:		schema.TypeInt,
 				Optional:	true,
+				Computed:	true,
 			},
 			"persist": {
 				Description:	"Whether virtual switch is permanent",
