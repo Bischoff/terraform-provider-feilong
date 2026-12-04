@@ -1,5 +1,8 @@
 ## 0.1.0 - (unreleased)
 
+FEATURES:
+ * update base library to version 0.1.9
+
 
 ## 0.0.11 - 2026-12-04
 
