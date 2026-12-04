@@ -8,6 +8,7 @@ package provider
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"strconv"
 	"errors"
@@ -384,8 +385,15 @@ func feilongGuestUpdate(ctx context.Context, d *schema.ResourceData, meta any) d
 	if d.HasChange("userid") {
 		oldValue, _ := d.GetChange("userid")
 		oldUserid := oldValue.(string)
-		d.Set("userid", oldUserid)
-		return diag.Errorf("Cannot change userid \"%s\" to \"%s\"", oldUserid, userid)
+		if strings.ToUpper(userid) == strings.ToUpper(oldUserid) {
+			// do not rename if value equal but a different case
+			tflog.Info(ctx, "Not renaming userid " + oldUserid + " to equal value " + userid)
+		} else {
+			diags := renameGuest(ctx, d, client, oldUserid, userid)
+			if diags.HasError() {
+				return diags
+			}
+		}
 	}
 
 	// Address vCPUs changes
@@ -556,6 +564,63 @@ func convertToMegabytes(sizeWithUnit string) (int, error) {
 			return 0, errors.New("Unit must be one of B K M G T")
 	}
 	return size, nil
+}
+
+// same rule as Feilong
+var validUserid = regexp.MustCompile(`^[a-zA-Z0-9]{1,8}$`)
+
+// Rename a guest, stopping it before and starting it again after if it was running
+func renameGuest(ctx context.Context, d *schema.ResourceData, client feilong.Client,
+		 oldUserid string, newUserid string) diag.Diagnostics {
+	// check the new userid before stopping the guest
+	if !validUserid.MatchString(newUserid) {
+		d.Set("userid", oldUserid)
+		return diag.Errorf("Cannot change userid \"%s\" to \"%s\": 1 to 8 letters or digits expected", oldUserid, newUserid)
+	}
+
+	// the guest must be powered off to be renamed
+	powerState, err := client.GetGuestPowerState(oldUserid)
+	if err != nil {
+		d.Set("userid", oldUserid)
+		return diag.Errorf("Power State Querying Error: %s", err)
+	}
+	wasOn := powerState.Output == "on"
+	if wasOn {
+		err = client.SoftStopGuest(oldUserid)
+		if err != nil {
+			d.Set("userid", oldUserid)
+			return diag.Errorf("Shutdown Error: %s", err)
+		}
+	}
+
+	renameParams := feilong.RenameGuestParams {
+		NewUserId:	newUserid,
+	}
+	result, err := client.RenameGuest(oldUserid, &renameParams)
+	if err != nil {
+		d.Set("userid", oldUserid)
+		return diag.Errorf("Renaming Error: %s", err)
+	}
+	tflog.Info(ctx, "Renamed userid " + result.Output.OldUserId + " to " + result.Output.NewUserId)
+
+	if wasOn {
+		err = client.StartGuest(newUserid)
+		if err != nil {
+			return diag.Errorf("Startup Error: %s", err)
+		}
+
+		// wait until the guest is up again
+		var macAddress string
+		var ipAddress string
+		err = waitForLease(ctx, client, newUserid, &macAddress, &ipAddress)
+		if err != nil {
+			return diag.Errorf("Error Waiting for an IP Address: %s", err)
+		}
+		d.Set("mac_address", macAddress)
+		d.Set("ip_address", ipAddress)
+	}
+
+	return nil
 }
 
 const waitingMsg string = "Still waiting for IP address"
