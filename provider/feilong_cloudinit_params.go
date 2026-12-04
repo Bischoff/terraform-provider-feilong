@@ -61,21 +61,13 @@ func feilongCloudinitParamsCreate(ctx context.Context, d *schema.ResourceData, m
 	publicKey := d.Get("public_key").(string)
 
 	// Customize the parameters on the cloud-init disk
-	err := createCloudinitTempDir(resourceName)
-	if err != nil {
-		return diag.Errorf("Temporary Directory Creation Error: %s", err)
-	}
-	err = createMetadataTempfile(resourceName, hostname, publicKey)
-	if err != nil {
-		return diag.Errorf("Temporary Files Creation Error: %s", err)
-	}
-	err = makeIsoDrive(resourceName)
-	if err != nil {
-		return diag.Errorf("ISO 9660 Creation Error: %s", err)
+	diags := makeCloudinitDisk(resourceName, hostname, publicKey)
+	if diags != nil {
+		return diags
 	}
 
 	// Register the result
-	err = d.Set("file", tmpdir + resourceName + "/cfgdrive.iso")
+	err := d.Set("file", tmpdir + resourceName + "/cfgdrive.iso")
 	if err != nil {
 		return diag.Errorf("Cloud-init Parameters Disk Registration Error: %s", err)
 	}
@@ -97,9 +89,27 @@ func feilongCloudinitParamsRead(ctx context.Context, d *schema.ResourceData, met
 }
 
 func feilongCloudinitParamsUpdate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
-	// client := meta.(*apiClient).Client
+	// Refuse changes that cannot be applied, before changing anything
+	// (a new name would change the path of the file used by the guests)
+	diags := refuseChanges(d, []immutableAttribute {
+		{ "name", "name of the resource" },
+	})
+	if diags != nil {
+		return diags
+	}
 
-	// return diag.Errorf("not implemented")
+	// Regenerate the cloud-init disk, for the guests deployed from now on
+	if d.HasChanges("hostname", "public_key") {
+		resourceName := d.Get("name").(string)
+		hostname := d.Get("hostname").(string)
+		publicKey := d.Get("public_key").(string)
+		diags = makeCloudinitDisk(resourceName, hostname, publicKey)
+		if diags != nil {
+			return diags
+		}
+		tflog.Info(ctx, "Regenerated cloud-init parameters disk " + resourceName)
+	}
+
 	return nil
 }
 
@@ -115,6 +125,22 @@ func feilongCloudinitParamsDelete(ctx context.Context, d *schema.ResourceData, m
 }
 
 // For internal use
+
+func makeCloudinitDisk(resourceName string, hostname string, publicKey string) diag.Diagnostics {
+	err := createCloudinitTempDir(resourceName)
+	if err != nil {
+		return diag.Errorf("Temporary Directory Creation Error: %s", err)
+	}
+	err = createMetadataTempfile(resourceName, hostname, publicKey)
+	if err != nil {
+		return diag.Errorf("Temporary Files Creation Error: %s", err)
+	}
+	err = makeIsoDrive(resourceName)
+	if err != nil {
+		return diag.Errorf("ISO 9660 Creation Error: %s", err)
+	}
+	return nil
+}
 
 func createCloudinitTempDir(resourceName string) error {
 	path := tmpdir + resourceName + "/cfgdrive/openstack/latest"

@@ -7,6 +7,7 @@ BUGS:
 
 FEATURES:
  * update base library to version 0.1.9
+ * regenerate the cloud-init disk when the hostname or the public key changes
 
 
 ## 0.0.11 - 2026-12-04
