@@ -346,7 +346,13 @@ func feilongGuestRead(ctx context.Context, d *schema.ResourceData, meta any) dia
 	// Read MAC address
 	declaredMAC := d.Get("mac").(string)
 	obtainedMAC := firstAdapter.MACAddress
-	if strings.ToLower(declaredMAC[8:]) == strings.ToLower(obtainedMAC[8:]) {
+	if declaredMAC == "" {
+		// do not manage the MAC address if none was declared
+		tflog.Info(ctx, "Not reading MAC address " + obtainedMAC + " as none was declared")
+	} else if obtainedMAC == "" {
+		// do not overwrite a MAC address with an empty one, for example right after a start
+		tflog.Info(ctx, "Not replacing MAC address " + declaredMAC + " with an empty MAC address")
+	} else if sameMACSuffix(declaredMAC, obtainedMAC) {
 		// do not overwrite a MAC address if last 3 hex bytes are the same
 		tflog.Info(ctx, "Not replacing MAC address " + declaredMAC + " with other MAC address with same last 3 hex bytes " + obtainedMAC)
 	} else {
@@ -492,7 +498,10 @@ func feilongGuestUpdate(ctx context.Context, d *schema.ResourceData, meta any) d
 		oldValue, newValue := d.GetChange("mac")
 		oldMAC := oldValue.(string)
 		newMAC := newValue.(string)
-		if strings.ToLower(newMAC[8:]) != strings.ToLower(oldMAC[8:]) {
+		if newMAC == "" {
+			// the MAC address is not declared anymore: keep the current one
+			tflog.Info(ctx, "Not removing MAC address " + oldMAC)
+		} else if !sameMACSuffix(newMAC, oldMAC) {
 			// we could delete the network interface and create a new one, but then it would not be same interface anymore
 			d.Set("mac", oldMAC)
 			return diag.Errorf("Cannot change MAC address of main interface from \"%s\" to \"%s\"", oldMAC, newMAC)
@@ -538,6 +547,15 @@ func feilongGuestDelete(ctx context.Context, d *schema.ResourceData, meta any) d
 }
 
 // For internal use
+
+// Compare the last 3 bytes of two MAC addresses "xx:xx:xx:xx:xx:xx",
+// Feilong ignores the first 3 bytes
+func sameMACSuffix(mac1 string, mac2 string) bool {
+	if len(mac1) < 9 || len(mac2) < 9 {
+		return false
+	}
+	return strings.ToLower(mac1[8:]) == strings.ToLower(mac2[8:])
+}
 
 func convertToMegabytes(sizeWithUnit string) (int, error) {
 	lastButOne := len(sizeWithUnit) - 1
