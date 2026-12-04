@@ -725,6 +725,37 @@ func (c *Client) DeleteGuestNetworkInterface(userid string, params *DeleteGuestN
 }
 
 
+// https://feilong.readthedocs.io/en/latest/restapi.html#configure-network-interface-ip
+
+type NETHNetwork struct {
+	Method		string		`json:"method,omitempty"`
+	IPAddress	string		`json:"ip_addr,omitempty"`
+	DNSAddresses	[]string	`json:"dns_addr,omitempty"`
+	GatewayAddress	string		`json:"gateway_addr,omitempty"`
+	CIDR		string		`json:"cidr,omitempty"`
+	MTU		int		`json:"mtu,omitempty"`
+}
+
+type ConfigureGuestNetworkInterfaceIPParams struct {
+	OSVersion	string		`json:"os_version"`
+	GuestNetwork	NETHNetwork	`json:"guest_network"`
+	PCIF		string		`json:"pcif"`
+	Active		*bool		`json:"active,omitempty"`
+}
+
+func (c *Client) ConfigureGuestNetworkInterfaceIP(userid string, params *ConfigureGuestNetworkInterfaceIPParams) error {
+	wrapper := configureGuestNetworkInterfaceIPWrapper { Interface: *params }
+	body, err := json.Marshal(&wrapper)
+	if err != nil {
+		return err
+	}
+
+	_, err = c.doRequest("POST", "/guests/" + userid + "/interface/ip", body)
+
+	return err
+}
+
+
 // https://feilong.readthedocs.io/en/latest/restapi.html#start-guest
 
 func (c *Client) StartGuest(userid string) error {
@@ -1104,6 +1135,47 @@ func (c *Client) DeleteGuestNIC(userid string, vdev string, params *DeleteGuestN
 	return err
 }
 
+// https://feilong.readthedocs.io/en/latest/restapi.html#rename-guest
+
+type RenameGuestParams struct {
+	NewUserId	string		`json:"new_userid"`
+}
+
+type RenameGuestOutput struct {
+	OldUserId	string		`json:"old_userid"`
+	NewUserId	string		`json:"new_userid"`
+}
+
+type RenameGuestResult struct {
+	OverallRC	int		`json:"overallRC"`
+	ReturnCode	int		`json:"rc"`
+	Reason		int		`json:"rs"`
+	ErrorMsg	string		`json:"errmsg"`
+	ModuleId	int		`json:"modID"`
+	Output		RenameGuestOutput `json:"output"`
+}
+
+func (c *Client) RenameGuest(userid string, params *RenameGuestParams) (*RenameGuestResult, error) {
+	var result RenameGuestResult
+
+	body, err := json.Marshal(&params)
+	if err != nil {
+		return nil, err
+	}
+
+	body, err = c.doRequest("PUT", "/guests/" + userid + "/rename", body)
+	if err != nil {
+		return nil, err
+	}
+
+	err = json.Unmarshal(body, &result)
+	if err != nil {
+		return nil, err
+	}
+
+	return &result, nil
+}
+
 
 // For internal use
 
@@ -1164,6 +1236,10 @@ type createGuestNetworkInterfaceWrapper struct {
 
 type deleteGuestNetworkInterfaceWrapper struct {
 	Interface	DeleteGuestNetworkInterfaceParams `json:"interface"`
+}
+
+type configureGuestNetworkInterfaceIPWrapper struct {
+	Interface	ConfigureGuestNetworkInterfaceIPParams `json:"interface"`
 }
 
 type updateGuestNICWrapper struct {

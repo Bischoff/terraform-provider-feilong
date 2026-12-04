@@ -8,6 +8,7 @@ package feilong
 
 import (
 	"encoding/json"
+	"strconv"
 )
 
 
@@ -285,13 +286,64 @@ type GetHostPCIFunctionListResult struct {
 	Reason		int		`json:"rs"`
 	ErrorMsg	string		`json:"errmsg"`
 	ModuleId	int		`json:"modID"`
-	Output		GetHostPCIFunctionListOutput `json:"output"`
+	Output		[]GetHostPCIFunctionListOutput `json:"output"`
 }
 
 func (c *Client) GetHostPCIFunctionList() (*GetHostPCIFunctionListResult, error) {
 	var result GetHostPCIFunctionListResult
 
 	body, err := c.doRequest("GET", "/host/pcif", nil)
+	if err != nil {
+		return nil, err
+	}
+
+	err = json.Unmarshal(body, &result)
+	if err != nil {
+		return nil, err
+	}
+
+	return &result, nil
+}
+
+// https://feilong.readthedocs.io/en/latest/restapi.html#get-host-events
+
+type GetHostEventsEvent struct {
+	Seq		int64		`json:"seq"`
+	Type		string		`json:"type"`
+	UserId		string		`json:"userid"`
+	Time		int64		`json:"time"`
+}
+
+type GetHostEventsOutput struct {
+	LastSeq		int64		`json:"last_seq"`
+	Active		bool		`json:"active"`
+	Missed		bool		`json:"missed"`
+	Events		[]GetHostEventsEvent `json:"events"`
+}
+
+type GetHostEventsResult struct {
+	OverallRC	int		`json:"overallRC"`
+	ReturnCode	int		`json:"rc"`
+	Reason		int		`json:"rs"`
+	ErrorMsg	string		`json:"errmsg"`
+	ModuleId	int		`json:"modID"`
+	Output		GetHostEventsOutput `json:"output"`
+}
+
+func (c *Client) GetHostEvents(since *int64, timeout *int) (*GetHostEventsResult, error) {
+	var result GetHostEventsResult
+
+	req := "/host/events"
+	sep := "?"
+	if since != nil {
+		req += sep + "since=" + strconv.FormatInt(*since, 10)
+		sep = "&"
+	}
+	if timeout != nil {
+		req += sep + "timeout=" + strconv.Itoa(*timeout)
+	}
+
+	body, err := c.doRequest("GET", req, nil)
 	if err != nil {
 		return nil, err
 	}

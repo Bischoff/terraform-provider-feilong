@@ -14,7 +14,7 @@ import (
 
 type ImportFileOutput struct {
 	DestURL		string		`json:"dest_url"`
-	filesizeInBytes	int		`json:"filesize_in_bytes"`
+	FilesizeInBytes	int		`json:"filesize_in_bytes"`
 	Checksum	string		`json:"checksum"`
 }
 

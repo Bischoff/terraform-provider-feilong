@@ -1,3 +1,21 @@
+## 0.1.8 - 2026-12-04
+
+(no changes, technical release)
+
+
+## 0.1.7 - 2026-12-04
+
+BUGS:
+ * use booleans properly in the example snippets
+ * fix FilesizeInBytes field in file import output
+ * GetHostPCIFunctionList() returns a list
+
+FEATURES:
+ * add ConfigureGuestNetworkInterfaceIP()
+ * add GetHostEvents()
+ * add RenameGuest()
+
+
 ## 0.1.6 - 2026-11-01
 
 BUGS:
