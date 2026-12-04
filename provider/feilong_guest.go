@@ -21,6 +21,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -82,6 +84,10 @@ func (guest *FeilongGuest) Schema(ctx context.Context, req resource.SchemaReques
 				MarkdownDescription:	"System name for z/VM",
 				Optional:		true,
 				Computed:		true,
+				PlanModifiers:		[]planmodifier.String {
+					// keep the userid computed at creation, instead of "known after apply"
+					stringplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"vcpus": schema.Int64Attribute {
 				MarkdownDescription:	"Virtual CPUs count",

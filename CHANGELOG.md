@@ -2,6 +2,7 @@
 
 BUGS:
  * update base library to version 0.1.8
+ * updates failed when the userid was not declared
 
 
 ## 0.0.10 - 2026-11-01
