@@ -269,6 +269,12 @@ func feilongGuestRead(ctx context.Context, d *schema.ResourceData, meta any) dia
 
 	// Obtain info about this guest
 	guestInfo, err := client.GetGuestInfo(userid)
+	if feilong.IsNotFound(err) {
+		// the guest was deleted outside of Terraform: remove it from the state
+		tflog.Warn(ctx, "Guest " + userid + " not found, removing it from the state")
+		d.SetId("")
+		return nil
+	}
 	if err != nil {
 		return diag.Errorf("Guest Querying Error: %s", err)
 	}
@@ -539,6 +545,11 @@ func feilongGuestDelete(ctx context.Context, d *schema.ResourceData, meta any) d
 
 	// Delete the guest
 	err := client.DeleteGuest(userid)
+	if feilong.IsNotFound(err) {
+		// the guest is not managed by Feilong anymore: nothing to delete
+		tflog.Warn(ctx, "Guest " + userid + " not found, considering it deleted")
+		return nil
+	}
 	if err != nil {
 		return diag.Errorf("Deletion Error: %s", err)
 	}
