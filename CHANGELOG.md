@@ -3,6 +3,7 @@
 BUGS:
  * update base library to version 0.1.8
  * updates failed when the userid was not declared
+ * avoid crash when the MAC address is not declared or not known yet
 
 FEATURES:
  * rename the guest when the userid changes

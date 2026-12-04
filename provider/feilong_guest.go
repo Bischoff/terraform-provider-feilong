@@ -406,7 +406,13 @@ func (guest *FeilongGuest) Read(ctx context.Context, req resource.ReadRequest, r
 	// Read MAC address
 	declaredMAC := data.MAC.ValueString()
 	obtainedMAC := firstAdapter.MACAddress
-	if strings.ToLower(declaredMAC[8:]) == strings.ToLower(obtainedMAC[8:]) {
+	if declaredMAC == "" {
+		// do not manage the MAC address if none was declared
+		tflog.Info(ctx, "Not reading MAC address " + obtainedMAC + " as none was declared")
+	} else if obtainedMAC == "" {
+		// do not overwrite a MAC address with an empty one, for example right after a start
+		tflog.Info(ctx, "Not replacing MAC address " + declaredMAC + " with an empty MAC address")
+	} else if sameMACSuffix(declaredMAC, obtainedMAC) {
 		// do not overwrite a MAC address if last 3 hex bytes are the same
 		tflog.Info(ctx, "Not replacing MAC address " + declaredMAC + " with other MAC address with same last 3 hex bytes " + obtainedMAC)
 	} else {
@@ -564,7 +570,10 @@ func (guest *FeilongGuest) Update(ctx context.Context, req resource.UpdateReques
 	oldMac := state.MAC.ValueString()
 	newMac := data.MAC.ValueString()
 	if newMac != oldMac {
-		if strings.ToLower(newMac[8:]) != strings.ToLower(oldMac[8:]) {
+		if newMac == "" {
+			// the MAC address is not declared anymore: keep the current one
+			tflog.Info(ctx, "Not removing MAC address " + oldMac)
+		} else if !sameMACSuffix(newMac, oldMac) {
 			// we could delete the network interface and create a new one, but then it would not be same interface anymore
 			resp.Diagnostics.AddError("Immutable Value", fmt.Sprintf("Cannot change MAC address of main interface from \"%s\" to \"%s\"", oldMac, newMac))
 			return
@@ -637,6 +646,15 @@ func (guest *FeilongGuest) ImportState(ctx context.Context, req resource.ImportS
 }
 
 // For internal use
+
+// Compare the last 3 bytes of two MAC addresses "xx:xx:xx:xx:xx:xx",
+// Feilong ignores the first 3 bytes
+func sameMACSuffix(mac1 string, mac2 string) bool {
+	if len(mac1) < 9 || len(mac2) < 9 {
+		return false
+	}
+	return strings.ToLower(mac1[8:]) == strings.ToLower(mac2[8:])
+}
 
 func convertToMegabytes(sizeWithUnit string) (int, error) {
 	lastButOne := len(sizeWithUnit) - 1
