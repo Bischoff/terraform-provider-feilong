@@ -27,7 +27,6 @@ import (
 
 // Ensure provider defined types fully satisfy framework interfaces.
 var _ resource.Resource = &FeilongCloudinitParams{}
-var _ resource.ResourceWithImportState = &FeilongCloudinitParams{}
 
 const tmpdir string = "/tmp/terraform-provider-feilong/"
 
@@ -206,10 +205,6 @@ func (params *FeilongCloudinitParams) Delete(ctx context.Context, req resource.D
 		resp.Diagnostics.AddError("Temporary Files Removal Error", fmt.Sprintf("Got error: %s", err))
 		return
 	}
-}
-
-func (params *FeilongCloudinitParams) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }
 
 // For internal use

@@ -36,7 +36,6 @@ import (
 
 // Ensure provider defined types fully satisfy framework interfaces.
 var _ resource.Resource = &FeilongGuest{}
-var _ resource.ResourceWithImportState = &FeilongGuest{}
 
 func NewFeilongGuest() resource.Resource {
 	return &FeilongGuest{}
@@ -645,10 +644,6 @@ func (guest *FeilongGuest) Delete(ctx context.Context, req resource.DeleteReques
 
 	// Write logs using the tflog package
 	tflog.Trace(ctx, "Deleted the Feilong guest resource")
-}
-
-func (guest *FeilongGuest) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }
 
 // For internal use

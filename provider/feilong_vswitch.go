@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"golang.org/x/exp/maps"
 
-	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
@@ -26,7 +25,6 @@ import (
 
 // Ensure provider defined types fully satisfy framework interfaces.
 var _ resource.Resource = &FeilongVSwitch{}
-var _ resource.ResourceWithImportState = &FeilongVSwitch{}
 
 func NewFeilongVSwitch() resource.Resource {
 	return &FeilongVSwitch{}
@@ -444,8 +442,4 @@ func (guest *FeilongVSwitch) Delete(ctx context.Context, req resource.DeleteRequ
 		resp.Diagnostics.AddError("Deletion Error", fmt.Sprintf("Got error: %s", err))
 		return
 	}
-}
-
-func (guest *FeilongVSwitch) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }
