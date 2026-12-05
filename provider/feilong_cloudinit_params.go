@@ -8,6 +8,8 @@ package provider
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"strings"
 	_ "embed"
 	"os"
@@ -28,6 +30,7 @@ func feilongCloudinitParams() *schema.Resource {
 		ReadContext:	feilongCloudinitParamsRead,
 		UpdateContext:	feilongCloudinitParamsUpdate,
 		DeleteContext:	feilongCloudinitParamsDelete,
+		CustomizeDiff:	feilongCloudinitParamsCustomizeDiff,
 
 		Schema: map[string]*schema.Schema{
 			"name": {
@@ -67,7 +70,7 @@ func feilongCloudinitParamsCreate(ctx context.Context, d *schema.ResourceData, m
 	}
 
 	// Register the result
-	err := d.Set("file", tmpdir + resourceName + "/cfgdrive.iso")
+	err := d.Set("file", isoPath(resourceName))
 	if err != nil {
 		return diag.Errorf("Cloud-init Parameters Disk Registration Error: %s", err)
 	}
@@ -82,9 +85,30 @@ func feilongCloudinitParamsCreate(ctx context.Context, d *schema.ResourceData, m
 }
 
 func feilongCloudinitParamsRead(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
-	// client := meta.(*apiClient).Client
+	resourceName := d.Id()
 
-	// return diag.Errorf("not implemented")
+	// The disk is a local file, that can disappear, for example when /tmp is cleaned at reboot:
+	// then forget the resource, so that the next plan recreates it
+	path := isoPath(resourceName)
+	_, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		tflog.Warn(ctx, "Cloud-init parameters disk " + path + " not found, removing it from the state")
+		d.SetId("")
+		return nil
+	}
+	if err != nil {
+		return diag.Errorf("Cloud-init Parameters Disk Reading Error: %s", err)
+	}
+
+	return nil
+}
+
+// The path of the disk depends only on the name: make it known at plan time,
+// so that the resources using it do not change when the disk is (re)created
+func feilongCloudinitParamsCustomizeDiff(ctx context.Context, d *schema.ResourceDiff, meta any) error {
+	if d.Id() == "" && d.NewValueKnown("name") {
+		return d.SetNew("file", isoPath(d.Get("name").(string)))
+	}
 	return nil
 }
 
@@ -126,6 +150,10 @@ func feilongCloudinitParamsDelete(ctx context.Context, d *schema.ResourceData, m
 
 // For internal use
 
+func isoPath(resourceName string) string {
+	return tmpdir + resourceName + "/cfgdrive.iso"
+}
+
 func makeCloudinitDisk(resourceName string, hostname string, publicKey string) diag.Diagnostics {
 	err := createCloudinitTempDir(resourceName)
 	if err != nil {
@@ -149,7 +177,7 @@ func createCloudinitTempDir(resourceName string) error {
 
 func makeIsoDrive(resourceName string) error {
 	sourcePath := tmpdir + resourceName + "/cfgdrive/"
-	destPath := tmpdir + resourceName + "/cfgdrive.iso"
+	destPath := isoPath(resourceName)
 	cmd := exec.Command(
 		"/usr/bin/mkisofs", "-o", destPath,
 		"-quiet", "-ldots", "-allow-lowercase", "-allow-multidot", "-l", "-J", "-r",
@@ -158,11 +186,12 @@ func makeIsoDrive(resourceName string) error {
 	return err
 }
 
+// No error if the files are already gone
 func removeCloudinitTempFiles(resourceName string) error {
-	cmd := exec.Command(
-		"rm", "-r", tmpdir + resourceName)
-	_, err := cmd.Output()
-	return err
+	if resourceName == "" {
+		return errors.New("empty resource name")
+	}
+	return os.RemoveAll(tmpdir + resourceName)
 }
 
 //go:embed files/cfgdrive/openstack/latest/meta_data.json
