@@ -113,6 +113,7 @@ For more details, refer to the [documentation](docs/README.md).
 * Write missing CRUD functions:
   * network configuration Update()
   * finish vswitch Update()
+* Support importing existing resources
 * Support more z/VM resources:
   * additional network interfaces
   * minidisk
