@@ -7,7 +7,7 @@ BUGS:
  * VLAN id changes of vswitches were not applied
 
 FEATURES:
- * update base library to version 0.1.9
+ * update base library to version 0.2.0
  * regenerate the cloud-init disk when the hostname or the public key changes
 
 

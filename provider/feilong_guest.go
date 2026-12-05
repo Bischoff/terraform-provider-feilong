@@ -295,7 +295,7 @@ func (guest *FeilongGuest) Create(ctx context.Context, req resource.CreateReques
 	}
 
 	// Start the guest
-	err = client.StartGuest(userid)
+	err = client.StartGuest(userid, nil)
 	if err != nil {
 		resp.Diagnostics.AddError("Startup Error", fmt.Sprintf("Got error: %s", err))
 		return
@@ -711,7 +711,7 @@ func renameGuest(ctx context.Context, client *feilong.Client, oldUserid string, 
 	}
 	wasOn := powerState.Output == "on"
 	if wasOn {
-		err = client.SoftStopGuest(oldUserid)
+		err = client.SoftStopGuest(oldUserid, nil)
 		if err != nil {
 			diags.AddError("Shutdown Error", fmt.Sprintf("Got error: %s", err))
 			return diags
@@ -735,7 +735,7 @@ func renameGuest(ctx context.Context, client *feilong.Client, oldUserid string, 
 	}
 
 	if wasOn {
-		err = client.StartGuest(newUserid)
+		err = client.StartGuest(newUserid, nil)
 		if err != nil {
 			diags.AddError("Startup Error", fmt.Sprintf("Got error: %s", err))
 			return diags
