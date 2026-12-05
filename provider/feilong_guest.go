@@ -466,6 +466,26 @@ func (guest *FeilongGuest) Update(ctx context.Context, req resource.UpdateReques
 	client := guest.Client
 	userid := data.UserId.ValueString()
 
+	// Refuse changes that cannot be applied, before changing anything
+	resp.Diagnostics.Append(refuseChanges(ctx, req.Plan, req.State, []immutableAttribute {
+		{ "name", "name of the resource" },
+		// we could reapply a different image, but then all the user data would be lost
+		{ "image", "image used to install the system" },
+		{ "os_version", "operating system version used to configure the network" },
+		// TODO: address changes to first network interface
+		{ "adapter_address", "virtual device address of main interface" },
+		{ "method", "network method of main interface" },
+		{ "ip", "IP address of main interface" },
+		{ "dns_servers", "DNS servers of main interface" },
+		{ "gateway", "gateway of main interface" },
+		{ "network", "network of main interface" },
+		// we could redeploy, but then all the user data would be lost
+		{ "cloudinit_params", "cloud-init parameters used to install the system" },
+	})...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	// Address userid changes
 	oldUserid := state.UserId.ValueString()
 	newUserid := data.UserId.ValueString()
@@ -556,22 +576,6 @@ func (guest *FeilongGuest) Update(ctx context.Context, req resource.UpdateReques
 		}
 	}
 
-	// Address image changes
-	oldImage := state.Image.ValueString()
-	newImage := data.Image.ValueString()
-	if newImage != oldImage {
-		// we could reapply a different image, but then all the user data would be lost
-		resp.Diagnostics.AddError("Immutable Value", fmt.Sprintf("Cannot change image used to install the system from \"%s\" to \"%s\"", oldImage, newImage))
-		return
-	}
-
-	// TODO: address changes to first network interface:
-	//       * adapter VDev
-	//       * OS version
-	//       * initialization method
-	//       * IP address
-	//       * etc.
-
 	// Address desired MAC changes
 	oldMac := state.MAC.ValueString()
 	newMac := data.MAC.ValueString()
@@ -594,15 +598,6 @@ func (guest *FeilongGuest) Update(ctx context.Context, req resource.UpdateReques
 	if newVSwitch != oldVSwitch {
 		// we could delete the network interface and create a new one, but then it would not be same interface anymore
 		resp.Diagnostics.AddError("Immutable Value", fmt.Sprintf("Cannot change virtual switch of main interface from \"%s\" to \"%s\"", oldVSwitch, newVSwitch))
-		return
-	}
-
-	// Address cloud-init parameter changes
-	oldCloudinitParams := state.CloudinitParams.ValueString()
-	newCloudinitParams := data.CloudinitParams.ValueString()
-	if newCloudinitParams != oldCloudinitParams {
-		// we could redeploy, but then all the user data would be lost
-		resp.Diagnostics.AddError("Immutable Value", fmt.Sprintf("Cannot change cloud-init parameters used to install the system from \"%s\" to \"%s\"", oldCloudinitParams, newCloudinitParams))
 		return
 	}
 

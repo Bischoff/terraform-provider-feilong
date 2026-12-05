@@ -370,6 +370,26 @@ func (guest *FeilongVSwitch) Update(ctx context.Context, req resource.UpdateRequ
 		return
 	}
 
+	// Refuse changes that cannot be applied, before changing anything
+	// (Feilong can only grant or revoke users and set their VLAN id)
+	resp.Diagnostics.Append(refuseChanges(ctx, req.Plan, req.State, []immutableAttribute {
+		{ "name", "name of the resource" },
+		{ "vswitch", "virtual switch name" },
+		{ "real_device", "real device number" },
+		{ "controller", "controller" },
+		{ "connection_type", "connection type" },
+		{ "network_type", "network type" },
+		{ "router", "router role" },
+		{ "port_type", "port type" },
+		{ "gvrp", "GVRP protocol" },
+		{ "queue_mem", "QDIO buffer size" },
+		{ "native_vlan_id", "native VLAN identifier" },
+		{ "persist", "permanence" },
+	})...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	client := guest.Client
 	vswitch := data.VSwitch.ValueString()
 

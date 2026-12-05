@@ -10,11 +10,15 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/provider/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/Bischoff/feilong-client-go"
@@ -172,4 +176,29 @@ func (m keepUndeclaredModifier) PlanModifyInt64(ctx context.Context, req planmod
 	if req.ConfigValue.IsNull() && req.PlanValue.IsUnknown() {
 		resp.PlanValue = req.StateValue
 	}
+}
+
+// An attribute that cannot be changed after creation, with its description for the error messages
+type immutableAttribute struct {
+	key		string
+	description	string
+}
+
+// Refuse a change to any of these attributes. To be called before anything is changed:
+// the previous state is then kept.
+func refuseChanges(ctx context.Context, plan tfsdk.Plan, state tfsdk.State, attributes []immutableAttribute) diag.Diagnostics {
+	var diags diag.Diagnostics
+	for _, attribute := range attributes {
+		var oldValue, newValue attr.Value
+		diags.Append(state.GetAttribute(ctx, path.Root(attribute.key), &oldValue)...)
+		diags.Append(plan.GetAttribute(ctx, path.Root(attribute.key), &newValue)...)
+		if diags.HasError() {
+			return diags
+		}
+		if !newValue.Equal(oldValue) {
+			diags.AddError("Immutable Value", fmt.Sprintf("Cannot change %s from %s to %s", attribute.description, oldValue, newValue))
+			return diags
+		}
+	}
+	return diags
 }
