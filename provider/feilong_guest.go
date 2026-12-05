@@ -233,7 +233,7 @@ func feilongGuestCreate(ctx context.Context, d *schema.ResourceData, meta any) d
 	}
 
 	// Start the guest
-	err = client.StartGuest(userid)
+	err = client.StartGuest(userid, nil)
 	if err != nil {
 		return diag.Errorf("Startup Error: %s", err)
 	}
@@ -608,7 +608,7 @@ func renameGuest(ctx context.Context, d *schema.ResourceData, client feilong.Cli
 	}
 	wasOn := powerState.Output == "on"
 	if wasOn {
-		err = client.SoftStopGuest(oldUserid)
+		err = client.SoftStopGuest(oldUserid, nil)
 		if err != nil {
 			d.Set("userid", oldUserid)
 			return diag.Errorf("Shutdown Error: %s", err)
@@ -626,7 +626,7 @@ func renameGuest(ctx context.Context, d *schema.ResourceData, client feilong.Cli
 	tflog.Info(ctx, "Renamed userid " + result.Output.OldUserId + " to " + result.Output.NewUserId)
 
 	if wasOn {
-		err = client.StartGuest(newUserid)
+		err = client.StartGuest(newUserid, nil)
 		if err != nil {
 			return diag.Errorf("Startup Error: %s", err)
 		}
