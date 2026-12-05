@@ -14,6 +14,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/provider/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/Bischoff/feilong-client-go"
@@ -130,5 +131,45 @@ func New(version string) func() provider.Provider {
 		return &FeilongProvider{
 			version: version,
 		}
+	}
+}
+
+
+// For internal use
+
+// Plan modifier for optional and computed attributes: when the attribute is not declared,
+// keep the value from the state, even if null, instead of "known after apply"
+// (UseStateForUnknown() does nothing when the value in the state is null)
+type keepUndeclaredModifier struct{}
+
+func keepUndeclared() keepUndeclaredModifier {
+	return keepUndeclaredModifier{}
+}
+
+func (m keepUndeclaredModifier) Description(ctx context.Context) string {
+	return "keep the value from the state when the attribute is not declared"
+}
+
+func (m keepUndeclaredModifier) MarkdownDescription(ctx context.Context) string {
+	return m.Description(ctx)
+}
+
+func (m keepUndeclaredModifier) PlanModifyString(ctx context.Context, req planmodifier.StringRequest, resp *planmodifier.StringResponse) {
+	// at creation, let Create() compute the value
+	if req.State.Raw.IsNull() {
+		return
+	}
+	if req.ConfigValue.IsNull() && req.PlanValue.IsUnknown() {
+		resp.PlanValue = req.StateValue
+	}
+}
+
+func (m keepUndeclaredModifier) PlanModifyInt64(ctx context.Context, req planmodifier.Int64Request, resp *planmodifier.Int64Response) {
+	// at creation, let Create() compute the value
+	if req.State.Raw.IsNull() {
+		return
+	}
+	if req.ConfigValue.IsNull() && req.PlanValue.IsUnknown() {
+		resp.PlanValue = req.StateValue
 	}
 }

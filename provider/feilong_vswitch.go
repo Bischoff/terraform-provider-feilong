@@ -16,6 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 
@@ -77,6 +78,10 @@ func (guest *FeilongVSwitch) Schema(ctx context.Context, req resource.SchemaRequ
 			"controller": schema.StringAttribute {
 				MarkdownDescription:	"Controller",
 				Optional:		true,
+				Computed:		true,
+				PlanModifiers:		[]planmodifier.String {
+					keepUndeclared(),
+				},
 			},
 			"connection_type": schema.StringAttribute {
 				MarkdownDescription:	"Connection type (CONNECT, DISCONNECT, or NOUPLINK)",
@@ -85,6 +90,10 @@ func (guest *FeilongVSwitch) Schema(ctx context.Context, req resource.SchemaRequ
 			"network_type": schema.StringAttribute {
 				MarkdownDescription:	"Network type (IP or ETHERNET)",
 				Optional:		true,
+				Computed:		true,
+				PlanModifiers:		[]planmodifier.String {
+					keepUndeclared(),
+				},
 			},
 			"router": schema.StringAttribute {
 				MarkdownDescription:	"Router role (NONROUTER or PRIROUTER)",
@@ -101,14 +110,26 @@ func (guest *FeilongVSwitch) Schema(ctx context.Context, req resource.SchemaRequ
 			"gvrp": schema.StringAttribute {
 				MarkdownDescription:	"Whether to use GVRP protocol (GVRP or NOGVRP)",
 				Optional:		true,
+				Computed:		true,
+				PlanModifiers:		[]planmodifier.String {
+					keepUndeclared(),
+				},
 			},
 			"queue_mem": schema.Int64Attribute {
 				MarkdownDescription:	"QDIO buffer size in megabytes",
 				Optional:		true,
+				Computed:		true,
+				PlanModifiers:		[]planmodifier.Int64 {
+					keepUndeclared(),
+				},
 			},
 			"native_vlan_id": schema.Int64Attribute {
 				MarkdownDescription:	"Native VLAN identifier",
 				Optional:		true,
+				Computed:		true,
+				PlanModifiers:		[]planmodifier.Int64 {
+					keepUndeclared(),
+				},
 			},
 			"persist": schema.BoolAttribute {
 				MarkdownDescription:	"Whether virtual switch is permanent",
@@ -145,6 +166,23 @@ func (guest *FeilongVSwitch) Create(ctx context.Context, req resource.CreateRequ
 			vswitch = vswitch[:8]
 		}
 		data.VSwitch = types.StringValue(vswitch)
+	}
+
+	// Undeclared values are chosen by z/VM, then read by Read()
+	if data.Controller.IsUnknown() {
+		data.Controller = types.StringNull()
+	}
+	if data.NetworkType.IsUnknown() {
+		data.NetworkType = types.StringNull()
+	}
+	if data.GVRP.IsUnknown() {
+		data.GVRP = types.StringNull()
+	}
+	if data.QueueMem.IsUnknown() {
+		data.QueueMem = types.Int64Null()
+	}
+	if data.NativeVLANId.IsUnknown() {
+		data.NativeVLANId = types.Int64Null()
 	}
 
 	// Create the virtual switch
