@@ -11,6 +11,10 @@ BUGS:
 FEATURES:
  * update base library to version 0.2.0
  * regenerate the cloud-init disk when the hostname or the public key changes
+ * decrease the number of vCPUs and the memory size by stopping and restarting the guest
+ * new attribute allow_stopping_for_update: changes that stop the guest, including renaming it, are refused unless it is true
+ * timeouts block, to limit the time taken by updates
+ * wait until the guest is really logged off before applying changes that require stopping it
 
 
 ## 0.0.11 - 2026-12-04

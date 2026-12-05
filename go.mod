@@ -5,6 +5,7 @@ go 1.21
 require (
 	github.com/Bischoff/feilong-client-go v0.2.0
 	github.com/hashicorp/terraform-plugin-framework v1.4.2
+	github.com/hashicorp/terraform-plugin-framework-timeouts v0.4.1
 	github.com/hashicorp/terraform-plugin-log v0.9.0
 	github.com/hashicorp/terraform-plugin-sdk/v2 v2.29.0
 	golang.org/x/exp v0.0.0-20240325151524-a685a6edb6d8

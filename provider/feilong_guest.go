@@ -19,6 +19,7 @@ import (
 	// (see https://discuss.hashicorp.com/t/terraform-plugin-framework-what-is-the-replacement-for-waitforstate-or-retrycontext/45538)
 	oldresource "github.com/hashicorp/terraform-plugin-sdk/v2/helper/resource"
 
+	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -36,6 +37,7 @@ import (
 
 // Ensure provider defined types fully satisfy framework interfaces.
 var _ resource.Resource = &FeilongGuest{}
+var _ resource.ResourceWithModifyPlan = &FeilongGuest{}
 
 func NewFeilongGuest() resource.Resource {
 	return &FeilongGuest{}
@@ -65,6 +67,8 @@ type FeilongGuestModel struct {
 	AdapterAddress	types.String	`tfsdk:"adapter_address"`
 	VSwitch		types.String	`tfsdk:"vswitch"`
 	CloudinitParams	types.String	`tfsdk:"cloudinit_params"`
+	AllowStoppingForUpdate	types.Bool	`tfsdk:"allow_stopping_for_update"`
+	Timeouts	timeouts.Value	`tfsdk:"timeouts"`
 	MACAddress	types.String	`tfsdk:"mac_address"`
 	IPAddress	types.String	`tfsdk:"ip_address"`
 }
@@ -161,6 +165,11 @@ func (guest *FeilongGuest) Schema(ctx context.Context, req resource.SchemaReques
 				MarkdownDescription:	"Path to cloud-init parameters file",
 				Optional:		true,
 			},
+			"allow_stopping_for_update": schema.BoolAttribute {
+				MarkdownDescription:	"Allow to stop and restart the guest when a change requires it (default: false)",
+				Optional:		true,
+				// no Default: existing guests would show a difference after an upgrade of the provider
+			},
 			"mac_address": schema.StringAttribute {
 				MarkdownDescription:	"MAC address of first interface after deployment",
 				Computed:		true,
@@ -169,6 +178,12 @@ func (guest *FeilongGuest) Schema(ctx context.Context, req resource.SchemaReques
 				MarkdownDescription:	"IP address of first interface after deployment",
 				Computed:		true,
 			},
+		},
+
+		Blocks: map[string]schema.Block {
+			"timeouts": timeouts.Block(ctx, timeouts.Opts {
+				Update:	true,
+			}),
 		},
 	}
 }
@@ -485,69 +500,65 @@ func (guest *FeilongGuest) Update(ctx context.Context, req resource.UpdateReques
 		return
 	}
 
-	// Address userid changes
-	oldUserid := state.UserId.ValueString()
-	newUserid := data.UserId.ValueString()
-	if newUserid != oldUserid {
-		if strings.ToUpper(newUserid) == strings.ToUpper(oldUserid) {
-			// do not rename if value equal but a different case
-			tflog.Info(ctx, "Not renaming userid " + oldUserid + " to equal value " + newUserid)
-		} else {
-			resp.Diagnostics.Append(renameGuest(ctx, client, oldUserid, newUserid, &resp.State)...)
-			if resp.Diagnostics.HasError() {
-				return
+	// Address changes that require stopping the guest, all together
+	if len(stopReasons(&state, &data)) > 0 {
+		// enough for the operating system to shut down, for the guest to start again,
+		// and for the IP address to be obtained
+		updateTimeout, diags := data.Timeouts.Update(ctx, 15 * time.Minute)
+		resp.Diagnostics.Append(diags...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		stopCtx, cancel := context.WithTimeout(ctx, updateTimeout)
+		defer cancel()
+		resp.Diagnostics.Append(updateStoppedGuest(stopCtx, client, &state, &data, updateTimeout, &resp.State)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	} else {
+		// Address vCPUs increases
+		oldVCPUs := int(state.VCPUs.ValueInt64())
+		newVCPUs := int(data.VCPUs.ValueInt64())
+		if newVCPUs > oldVCPUs {
+			liveResizeCPUsParams := feilong.LiveResizeGuestCPUsParams {
+				CPUCount: newVCPUs,
 			}
-		}
-	}
-
-	// Address vCPUs changes
-	oldVCPUs := int(state.VCPUs.ValueInt64())
-	newVCPUs := int(data.VCPUs.ValueInt64())
-	if newVCPUs < oldVCPUs {
-		resp.Diagnostics.AddError("Value Can Only Increase", fmt.Sprintf("Cannot decrease number of vCPUs from %d to %d", oldVCPUs, newVCPUs))
-		return
-	} else if newVCPUs > oldVCPUs {
-		liveResizeCPUsParams := feilong.LiveResizeGuestCPUsParams {
-			CPUCount: newVCPUs,
-		}
-		err := client.LiveResizeGuestCPUs(userid, &liveResizeCPUsParams)
-		if err != nil {
-			resp.Diagnostics.AddError("CPUs Resizing Error", fmt.Sprintf("Got error: %s", err))
-			return
-		}
-		tflog.Info(ctx, "Increased number of vCPUs from " + strconv.Itoa(oldVCPUs) + " to " + strconv.Itoa(newVCPUs))
-	}
-
-	// Address memory changes
-	oldMemory := state.Memory.ValueString()
-	newMemory := data.Memory.ValueString()
-	if newMemory != oldMemory {
-		oldMemoryMB, err := convertToMegabytes(oldMemory)
-		if err != nil {
-			resp.Diagnostics.AddError("Conversion Error", fmt.Sprintf("Got error: %s", err))
-			return
-		}
-		newMemoryMB, err := convertToMegabytes(newMemory)
-		if err != nil {
-			resp.Diagnostics.AddError("Conversion Error", fmt.Sprintf("Got error: %s", err))
-			return
-		}
-		if newMemoryMB < oldMemoryMB {
-			resp.Diagnostics.AddError("Value Can Only Increase", fmt.Sprintf("Cannot decrease memory size from %s to %s", oldMemory, newMemory))
-			return
-		} else if newMemoryMB > oldMemoryMB {
-			liveResizeMemoryParams := feilong.LiveResizeGuestMemoryParams {
-				Size: newMemory,
-			}
-			err = client.LiveResizeGuestMemory(userid, &liveResizeMemoryParams)
+			err := client.LiveResizeGuestCPUs(userid, &liveResizeCPUsParams)
 			if err != nil {
-				resp.Diagnostics.AddError("Memory Resizing Error", fmt.Sprintf("Got error: %s", err))
+				resp.Diagnostics.AddError("CPUs Resizing Error", fmt.Sprintf("Got error: %s", err))
 				return
 			}
-			tflog.Info(ctx, "Increased memory size from " + oldMemory + " to " + newMemory)
-		} else {
-			// do not change memory size if value equal but a different unit
-			tflog.Info(ctx, "Not replacing memory size " + oldMemory + " with equal value " + newMemory)
+			tflog.Info(ctx, "Increased number of vCPUs from " + strconv.Itoa(oldVCPUs) + " to " + strconv.Itoa(newVCPUs))
+		}
+
+		// Address memory increases
+		oldMemory := state.Memory.ValueString()
+		newMemory := data.Memory.ValueString()
+		if newMemory != oldMemory {
+			oldMemoryMB, err := convertToMegabytes(oldMemory)
+			if err != nil {
+				resp.Diagnostics.AddError("Conversion Error", fmt.Sprintf("Got error: %s", err))
+				return
+			}
+			newMemoryMB, err := convertToMegabytes(newMemory)
+			if err != nil {
+				resp.Diagnostics.AddError("Conversion Error", fmt.Sprintf("Got error: %s", err))
+				return
+			}
+			if newMemoryMB > oldMemoryMB {
+				liveResizeMemoryParams := feilong.LiveResizeGuestMemoryParams {
+					Size: newMemory,
+				}
+				err = client.LiveResizeGuestMemory(userid, &liveResizeMemoryParams)
+				if err != nil {
+					resp.Diagnostics.AddError("Memory Resizing Error", fmt.Sprintf("Got error: %s", err))
+					return
+				}
+				tflog.Info(ctx, "Increased memory size from " + oldMemory + " to " + newMemory)
+			} else {
+				// do not change memory size if value equal but a different unit
+				tflog.Info(ctx, "Not replacing memory size " + oldMemory + " with equal value " + newMemory)
+			}
 		}
 	}
 
@@ -616,6 +627,33 @@ func (guest *FeilongGuest) Update(ctx context.Context, req resource.UpdateReques
 
 	// Save updated data into Terraform state
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+}
+
+// Refuse at plan time the changes that require stopping the guest, unless explicitly allowed
+func (guest *FeilongGuest) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	// nothing to check at creation or at deletion
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
+		return
+	}
+
+	var plan FeilongGuestModel
+	var state FeilongGuestModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// an unknown value is checked again at apply time, once known
+	if plan.AllowStoppingForUpdate.IsUnknown() || plan.AllowStoppingForUpdate.ValueBool() {
+		return
+	}
+	reasons := stopReasons(&state, &plan)
+	if len(reasons) > 0 {
+		resp.Diagnostics.AddAttributeError(path.Root("allow_stopping_for_update"), "Stopping the Guest Not Allowed",
+			fmt.Sprintf("%s requires stopping and restarting the guest: set allow_stopping_for_update = true to allow it",
+				strings.Join(reasons, " and ")))
+	}
 }
 
 func (guest *FeilongGuest) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -687,18 +725,64 @@ func convertToMegabytes(sizeWithUnit string) (int, error) {
 // same rule as Feilong
 var validUserid = regexp.MustCompile(`^[a-zA-Z0-9]{1,8}$`)
 
-// Rename a guest, stopping it before and starting it again after if it was running
-func renameGuest(ctx context.Context, client *feilong.Client, oldUserid string, newUserid string,
-		 state *tfsdk.State) diag.Diagnostics {
-	var diags diag.Diagnostics
+// Changes that require stopping the guest
 
-	// check the new userid before stopping the guest
-	if !validUserid.MatchString(newUserid) {
+// Explain why the planned changes require stopping the guest, if they do.
+// Unknown values are ignored: the plan is checked again at apply time, once they are known
+func stopReasons(state *FeilongGuestModel, plan *FeilongGuestModel) []string {
+	var reasons []string
+
+	if !plan.UserId.IsUnknown() {
+		oldUserid := state.UserId.ValueString()
+		if oldUserid != "" && !strings.EqualFold(oldUserid, plan.UserId.ValueString()) {
+			reasons = append(reasons, "renaming the guest")
+		}
+	}
+	if !plan.VCPUs.IsUnknown() && plan.VCPUs.ValueInt64() < state.VCPUs.ValueInt64() {
+		reasons = append(reasons, "decreasing the number of vCPUs")
+	}
+	if !plan.Memory.IsUnknown() && plan.Memory.ValueString() != state.Memory.ValueString() {
+		oldMemoryMB, err1 := convertToMegabytes(state.Memory.ValueString())
+		newMemoryMB, err2 := convertToMegabytes(plan.Memory.ValueString())
+		// conversion errors are reported later
+		if err1 == nil && err2 == nil && newMemoryMB < oldMemoryMB {
+			reasons = append(reasons, "decreasing the memory size")
+		}
+	}
+	return reasons
+}
+
+// Stop the guest if needed, apply the changes that require it, and start the guest again.
+// After an error, the guest is started again if possible, and the state keeps the values in effect
+func updateStoppedGuest(ctx context.Context, client *feilong.Client, state *FeilongGuestModel, plan *FeilongGuestModel,
+			timeout time.Duration, newState *tfsdk.State) diag.Diagnostics {
+	var diags diag.Diagnostics
+	oldUserid := state.UserId.ValueString()
+	newUserid := plan.UserId.ValueString()
+	oldVCPUs := int(state.VCPUs.ValueInt64())
+	newVCPUs := int(plan.VCPUs.ValueInt64())
+	oldMemory := state.Memory.ValueString()
+	newMemory := plan.Memory.ValueString()
+
+	// check the new values before stopping the guest
+	rename := !strings.EqualFold(oldUserid, newUserid)
+	if rename && !validUserid.MatchString(newUserid) {
 		diags.AddError("Invalid Value", fmt.Sprintf("Cannot change userid \"%s\" to \"%s\": 1 to 8 letters or digits expected", oldUserid, newUserid))
 		return diags
 	}
+	var newMemorySize string
+	if newMemory != oldMemory {
+		newMemoryMB, err := convertToMegabytes(newMemory)
+		if err == nil {
+			newMemorySize, err = resizeMemorySize(newMemoryMB)
+		}
+		if err != nil {
+			diags.AddError("Memory Size Error", fmt.Sprintf("Got error: %s", err))
+			return diags
+		}
+	}
 
-	// the guest must be powered off to be renamed
+	// stop the guest
 	powerState, err := client.GetGuestPowerState(oldUserid)
 	if err != nil {
 		diags.AddError("Power State Querying Error", fmt.Sprintf("Got error: %s", err))
@@ -706,31 +790,56 @@ func renameGuest(ctx context.Context, client *feilong.Client, oldUserid string, 
 	}
 	wasOn := powerState.Output == "on"
 	if wasOn {
-		err = client.SoftStopGuest(oldUserid, nil)
+		err = stopGuest(ctx, client, oldUserid, timeout)
 		if err != nil {
 			diags.AddError("Shutdown Error", fmt.Sprintf("Got error: %s", err))
 			return diags
 		}
 	}
 
-	renameParams := feilong.RenameGuestParams {
-		NewUserId:	newUserid,
+	// apply the changes; the state follows each change that succeeded, even if a later step fails
+	userid := oldUserid
+	if rename {
+		renameParams := feilong.RenameGuestParams {
+			NewUserId:	newUserid,
+		}
+		result, err := client.RenameGuest(userid, &renameParams)
+		if err != nil {
+			diags.AddError("Renaming Error", fmt.Sprintf("Got error: %s", err))
+		} else {
+			tflog.Info(ctx, "Renamed userid " + result.Output.OldUserId + " to " + result.Output.NewUserId)
+			userid = newUserid
+			diags.Append(newState.SetAttribute(ctx, path.Root("userid"), newUserid)...)
+		}
 	}
-	result, err := client.RenameGuest(oldUserid, &renameParams)
-	if err != nil {
-		diags.AddError("Renaming Error", fmt.Sprintf("Got error: %s", err))
-		return diags
+	if !diags.HasError() && newVCPUs != oldVCPUs {
+		resizeCPUsParams := feilong.ResizeGuestCPUsParams {
+			CPUCount:	newVCPUs,
+		}
+		err = client.ResizeGuestCPUs(userid, &resizeCPUsParams)
+		if err != nil {
+			diags.AddError("CPUs Resizing Error", fmt.Sprintf("Got error: %s", err))
+		} else {
+			tflog.Info(ctx, "Changed number of vCPUs from " + strconv.Itoa(oldVCPUs) + " to " + strconv.Itoa(newVCPUs))
+			diags.Append(newState.SetAttribute(ctx, path.Root("vcpus"), int64(newVCPUs))...)
+		}
 	}
-	tflog.Info(ctx, "Renamed userid " + result.Output.OldUserId + " to " + result.Output.NewUserId)
+	if !diags.HasError() && newMemory != oldMemory {
+		resizeMemoryParams := feilong.ResizeGuestMemoryParams {
+			Size:	newMemorySize,
+		}
+		err = client.ResizeGuestMemory(userid, &resizeMemoryParams)
+		if err != nil {
+			diags.AddError("Memory Resizing Error", fmt.Sprintf("Got error: %s", err))
+		} else {
+			tflog.Info(ctx, "Changed memory size from " + oldMemory + " to " + newMemory)
+			diags.Append(newState.SetAttribute(ctx, path.Root("memory"), newMemory)...)
+		}
+	}
 
-	// the guest is renamed: the state must follow, even if a later step fails
-	diags.Append(state.SetAttribute(ctx, path.Root("userid"), newUserid)...)
-	if diags.HasError() {
-		return diags
-	}
-
+	// start the guest again, even after a failure
 	if wasOn {
-		err = client.StartGuest(newUserid, nil)
+		err = client.StartGuest(userid, nil)
 		if err != nil {
 			diags.AddError("Startup Error", fmt.Sprintf("Got error: %s", err))
 			return diags
@@ -739,14 +848,64 @@ func renameGuest(ctx context.Context, client *feilong.Client, oldUserid string, 
 		// wait until the guest is up again
 		var macAddress string
 		var ipAddress string
-		err = waitForLease(ctx, client, newUserid, &macAddress, &ipAddress)
+		err = waitForLease(ctx, client, userid, &macAddress, &ipAddress)
 		if err != nil {
 			diags.AddError("Error Waiting for an IP Address", fmt.Sprintf("Got error: %s", err))
 			return diags
 		}
+		diags.Append(newState.SetAttribute(ctx, path.Root("mac_address"), macAddress)...)
+		diags.Append(newState.SetAttribute(ctx, path.Root("ip_address"), ipAddress)...)
 	}
 
 	return diags
+}
+
+// Ask the operating system to shut down, then wait until the guest is logged off.
+// Feilong may stop waiting before the guest is logged off, or log it off too early
+// (see https://github.com/openmainframeproject/feilong/issues/1013)
+func stopGuest(ctx context.Context, client *feilong.Client, userid string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+
+	// stay below the usual HTTP timeouts of the web server and of the client (300 seconds)
+	softStopParams := feilong.SoftStopGuestParams {
+		Timeout:	240,
+	}
+	softStopErr := client.SoftStopGuest(userid, &softStopParams)
+	if softStopErr != nil {
+		// Feilong gave up waiting, but the shutdown may go on
+		tflog.Info(ctx, "Soft stop of " + userid + " reported an error, still waiting for the guest to log off: " + softStopErr.Error())
+	}
+
+	waitFunction := func() (interface{}, string, error) {
+		powerState, err := client.GetGuestPowerState(userid)
+		if err != nil {
+			return nil, "", err
+		}
+		return powerState.Output, powerState.Output, nil
+	}
+	stateConf := &oldresource.StateChangeConf {
+		Pending:	[]string { "on" },
+		Target:		[]string { "off" },
+		Refresh:	waitFunction,
+		Timeout:	time.Until(deadline),
+		MinTimeout:	5 * time.Second,
+	}
+	_, err := stateConf.WaitForStateContext(ctx)
+	if err != nil && softStopErr != nil {
+		return fmt.Errorf("%s (after soft stop error: %s)", err, softStopErr)
+	}
+	return err
+}
+
+// Memory size in the format expected by the resize functions of Feilong: 1 to 4 digits, then M or G
+func resizeMemorySize(megabytes int) (string, error) {
+	if megabytes <= 9999 {
+		return strconv.Itoa(megabytes) + "M", nil
+	}
+	if megabytes % 1024 == 0 && megabytes / 1024 <= 9999 {
+		return strconv.Itoa(megabytes / 1024) + "G", nil
+	}
+	return "", fmt.Errorf("cannot express %d megabytes with at most 4 digits in M or G", megabytes)
 }
 
 const waitingMsg string = "Still waiting for IP address"
