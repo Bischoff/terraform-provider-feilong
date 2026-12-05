@@ -14,9 +14,12 @@ import (
 	"os/exec"
 	"fmt"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
@@ -70,6 +73,10 @@ func (params *FeilongCloudinitParams) Schema(ctx context.Context, req resource.S
 			"file": schema.StringAttribute {
 				MarkdownDescription:	"Path to the created resource",
 				Computed:		true,
+				PlanModifiers:		[]planmodifier.String {
+					// the path depends only on the name, which cannot change
+					stringplanmodifier.UseStateForUnknown(),
+				},
 			},
 		},
 	}
@@ -99,19 +106,8 @@ func (params *FeilongCloudinitParams) Create(ctx context.Context, req resource.C
 	params.PublicKey = data.PublicKey.ValueString()
 
 	// Customize the parameters on the cloud-init disk
-	err := params.createTempDir()
-	if err != nil {
-		resp.Diagnostics.AddError("Temporary Directory Creation Error", fmt.Sprintf("Got error: %s", err))
-		return
-	}
-	err = params.createMetadataTempfile()
-	if err != nil {
-		resp.Diagnostics.AddError("Temporary Files Creation Error", fmt.Sprintf("Got error: %s", err))
-		return
-	}
-	err = params.makeIsoDrive()
-	if err != nil {
-		resp.Diagnostics.AddError("ISO 9660 Creation Error", fmt.Sprintf("Got error: %s", err))
+	resp.Diagnostics.Append(params.makeCloudinitDisk()...)
+	if resp.Diagnostics.HasError() {
 		return
 	}
 
@@ -148,6 +144,7 @@ func (params *FeilongCloudinitParams) Read(ctx context.Context, req resource.Rea
 
 func (params *FeilongCloudinitParams) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var data FeilongCloudinitParamsModel
+	var state FeilongCloudinitParamsModel
 
 	// Read Terraform plan data into the model
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &data)...)
@@ -155,13 +152,32 @@ func (params *FeilongCloudinitParams) Update(ctx context.Context, req resource.U
 		return
 	}
 
-	// If applicable, this is a great opportunity to initialize any necessary
-	// provider client data and make a call using it.
-	// httpResp, err := r.client.Do(httpReq)
-	// if err != nil {
-	//	resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to update example, got error: %s", err))
-	//	return
-	// }
+	// Also read current state, for comparison
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// Refuse changes that cannot be applied, before changing anything
+	// (a new name would change the path of the file used by the guests)
+	resp.Diagnostics.Append(refuseChanges(ctx, req.Plan, req.State, []immutableAttribute {
+		{ "name", "name of the resource" },
+	})...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// Regenerate the cloud-init disk, for the guests deployed from now on
+	if !data.Hostname.Equal(state.Hostname) || !data.PublicKey.Equal(state.PublicKey) {
+		params.ResourceName = data.Name.ValueString()
+		params.Hostname = data.Hostname.ValueString()
+		params.PublicKey = data.PublicKey.ValueString()
+		resp.Diagnostics.Append(params.makeCloudinitDisk()...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		tflog.Info(ctx, "Regenerated cloud-init parameters disk " + params.ResourceName)
+	}
 
 	// Save updated data into Terraform state
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
@@ -191,6 +207,26 @@ func (params *FeilongCloudinitParams) ImportState(ctx context.Context, req resou
 }
 
 // For internal use
+
+func (params *FeilongCloudinitParams) makeCloudinitDisk() diag.Diagnostics {
+	var diags diag.Diagnostics
+	err := params.createTempDir()
+	if err != nil {
+		diags.AddError("Temporary Directory Creation Error", fmt.Sprintf("Got error: %s", err))
+		return diags
+	}
+	err = params.createMetadataTempfile()
+	if err != nil {
+		diags.AddError("Temporary Files Creation Error", fmt.Sprintf("Got error: %s", err))
+		return diags
+	}
+	err = params.makeIsoDrive()
+	if err != nil {
+		diags.AddError("ISO 9660 Creation Error", fmt.Sprintf("Got error: %s", err))
+		return diags
+	}
+	return diags
+}
 
 func (params *FeilongCloudinitParams) createTempDir() error {
 	path := tmpdir + params.ResourceName + "/cfgdrive/openstack/latest"
