@@ -17,6 +17,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 
@@ -70,6 +71,10 @@ func (guest *FeilongVSwitch) Schema(ctx context.Context, req resource.SchemaRequ
 				MarkdownDescription:	"Virtual switch name for z/VM",
 				Optional:		true,
 				Computed:		true,
+				PlanModifiers:		[]planmodifier.String {
+					// keep the vswitch name computed at creation, instead of "known after apply"
+					stringplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"real_device": schema.StringAttribute {
 				MarkdownDescription:	"Real device number",
@@ -286,6 +291,19 @@ func (guest *FeilongVSwitch) Read(ctx context.Context, req resource.ReadRequest,
 		resp.Diagnostics.AddError("VLAN Id Conversion Error: %s", fmt.Sprintf("Got error: %s", err))
 		return
 	}
+	tflog.Info(ctx, "Default VLAN id: " + vswitchDetails.Output.VLANId)
+	users := maps.Keys(vswitchDetails.Output.AuthorizedUsers)
+	for _, user := range users {
+		vlanIds := vswitchDetails.Output.AuthorizedUsers[user].VLANIds
+		for _, id := range vlanIds {
+			vlanId, err = strconv.Atoi(id)
+			if err != nil {
+				resp.Diagnostics.AddError("VLAN Id Conversion Error", fmt.Sprintf("Got error: %s", err))
+				return
+			}
+			tflog.Info(ctx, "Overwritten with VLAN id for user " + user + ": " + id)
+		}
+	}
 	data.VLANId = types.Int64Value(int64(vlanId))
 
 	// Read port type
@@ -338,6 +356,7 @@ func (guest *FeilongVSwitch) Read(ctx context.Context, req resource.ReadRequest,
 
 func (guest *FeilongVSwitch) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var data FeilongVSwitchModel
+	var state FeilongVSwitchModel
 
 	// Read Terraform plan data into the model
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &data)...)
@@ -345,13 +364,44 @@ func (guest *FeilongVSwitch) Update(ctx context.Context, req resource.UpdateRequ
 		return
 	}
 
-	// If applicable, this is a great opportunity to initialize any necessary
-	// provider client data and make a call using it.
-	// httpResp, err := r.client.Do(httpReq)
-	// if err != nil {
-	//	resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to update example, got error: %s", err))
-	//	return
-	// }
+	// Also read current state, for comparison
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	client := guest.Client
+	vswitch := data.VSwitch.ValueString()
+
+	// Address VLAN id changes
+	oldVLANId := int(state.VLANId.ValueInt64())
+	newVLANId := int(data.VLANId.ValueInt64())
+	if newVLANId != oldVLANId {
+		vswitchDetails, err := client.GetVSwitchDetails(vswitch)
+		if err != nil {
+			resp.Diagnostics.AddError("VSwitch Querying Error", fmt.Sprintf("Got error: %s", err))
+			return
+		}
+		users := maps.Keys(vswitchDetails.Output.AuthorizedUsers)
+		for _, user := range users {
+			userVLANId := feilong.UserVLANId {
+				UserId: user,
+				VLANId: newVLANId,
+			}
+			setUserVLANIdToVSwitchParams := feilong.SetUserVLANIdToVSwitchParams {
+				UserVLANId: userVLANId,
+			}
+			err := client.SetUserVLANIdToVSwitch(vswitch, &setUserVLANIdToVSwitchParams)
+			if err != nil {
+				resp.Diagnostics.AddError("VLAN Id Changing Error", fmt.Sprintf("Got error: %s", err))
+				return
+			}
+			tflog.Info(ctx, "Changed VLAN id for " + user + " from " + strconv.Itoa(oldVLANId) + " to " + strconv.Itoa(newVLANId))
+		}
+	}
+
+	// Write logs using the tflog package
+	tflog.Trace(ctx, "Updated Feilong virtual switch resource")
 
 	// Save updated data into Terraform state
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)

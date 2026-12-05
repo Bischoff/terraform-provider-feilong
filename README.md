@@ -123,7 +123,7 @@ For more details, refer to the [documentation](docs/README.md).
 
 * Write missing CRUD functions:
   * network configuration Update()
-  * vswitch Update()
+  * finish vswitch Update()
   * cloudinit Read()
   * cloudinit Update()
 * Support more z/VM resources:
