@@ -5,6 +5,7 @@ BUGS:
  * changes that cannot be applied were silently accepted, they are now refused
  * vswitch attributes chosen by z/VM caused permanent differences
  * VLAN id changes of vswitches were not applied
+ * a lost cloud-init disk (for example after a reboot) was not detected, it is now recreated
 
 FEATURES:
  * update base library to version 0.2.0

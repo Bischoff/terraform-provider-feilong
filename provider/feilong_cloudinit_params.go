@@ -8,6 +8,8 @@ package provider
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"strings"
 	_ "embed"
 	"os"
@@ -19,7 +21,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
@@ -74,8 +75,7 @@ func (params *FeilongCloudinitParams) Schema(ctx context.Context, req resource.S
 				MarkdownDescription:	"Path to the created resource",
 				Computed:		true,
 				PlanModifiers:		[]planmodifier.String {
-					// the path depends only on the name, which cannot change
-					stringplanmodifier.UseStateForUnknown(),
+					isoPathFromName(),
 				},
 			},
 		},
@@ -112,7 +112,7 @@ func (params *FeilongCloudinitParams) Create(ctx context.Context, req resource.C
 	}
 
 	// Register the result
-	data.File = types.StringValue(tmpdir + params.ResourceName + "/cfgdrive.iso")
+	data.File = types.StringValue(isoPath(params.ResourceName))
 
 	// Write logs using the tflog package
 	tflog.Trace(ctx, "created a cloud-init parameters disk resource")
@@ -130,13 +130,19 @@ func (params *FeilongCloudinitParams) Read(ctx context.Context, req resource.Rea
 		return
 	}
 
-	// If applicable, this is a great opportunity to initialize any necessary
-	// provider client data and make a call using it.
-	// httpResp, err := r.client.Do(httpReq)
-	// if err != nil {
-	//	resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to read example, got error: %s", err))
-	//	return
-	// }
+	// The disk is a local file, that can disappear, for example when /tmp is cleaned at reboot:
+	// then forget the resource, so that the next plan recreates it
+	isoFile := isoPath(data.Name.ValueString())
+	_, err := os.Stat(isoFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		tflog.Warn(ctx, "Cloud-init parameters disk " + isoFile + " not found, removing it from the state")
+		resp.State.RemoveResource(ctx)
+		return
+	}
+	if err != nil {
+		resp.Diagnostics.AddError("Cloud-init Parameters Disk Reading Error", fmt.Sprintf("Got error: %s", err))
+		return
+	}
 
 	// Save updated data into Terraform state
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
@@ -208,6 +214,35 @@ func (params *FeilongCloudinitParams) ImportState(ctx context.Context, req resou
 
 // For internal use
 
+func isoPath(resourceName string) string {
+	return tmpdir + resourceName + "/cfgdrive.iso"
+}
+
+// Plan modifier for the path of the disk: it depends only on the name, so make it known
+// at plan time, and the resources using it do not change when the disk is (re)created
+type isoPathModifier struct{}
+
+func isoPathFromName() isoPathModifier {
+	return isoPathModifier{}
+}
+
+func (m isoPathModifier) Description(ctx context.Context) string {
+	return "compute the path of the disk from the name of the resource"
+}
+
+func (m isoPathModifier) MarkdownDescription(ctx context.Context) string {
+	return m.Description(ctx)
+}
+
+func (m isoPathModifier) PlanModifyString(ctx context.Context, req planmodifier.StringRequest, resp *planmodifier.StringResponse) {
+	var name types.String
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("name"), &name)...)
+	if resp.Diagnostics.HasError() || name.IsUnknown() || name.IsNull() {
+		return
+	}
+	resp.PlanValue = types.StringValue(isoPath(name.ValueString()))
+}
+
 func (params *FeilongCloudinitParams) makeCloudinitDisk() diag.Diagnostics {
 	var diags diag.Diagnostics
 	err := params.createTempDir()
@@ -235,7 +270,7 @@ func (params *FeilongCloudinitParams) createTempDir() error {
 
 func (params *FeilongCloudinitParams) makeIsoDrive() error {
 	sourcePath := tmpdir + params.ResourceName + "/cfgdrive/"
-	destPath := tmpdir + params.ResourceName + "/cfgdrive.iso"
+	destPath := isoPath(params.ResourceName)
 	cmd := exec.Command(
 		"/usr/bin/mkisofs", "-o", destPath,
 		"-quiet", "-ldots", "-allow-lowercase", "-allow-multidot", "-l", "-J", "-r",
@@ -244,11 +279,12 @@ func (params *FeilongCloudinitParams) makeIsoDrive() error {
 	return err
 }
 
+// No error if the files are already gone
 func (params *FeilongCloudinitParams) removeTempFiles() error {
-	cmd := exec.Command(
-		"rm", "-r", tmpdir + params.ResourceName)
-	_, err := cmd.Output()
-	return err
+	if params.ResourceName == "" {
+		return errors.New("empty resource name")
+	}
+	return os.RemoveAll(tmpdir + params.ResourceName)
 }
 
 //go:embed files/cfgdrive/openstack/latest/meta_data.json
