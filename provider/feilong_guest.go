@@ -300,12 +300,24 @@ func feilongGuestRead(ctx context.Context, d *schema.ResourceData, meta any) dia
 		return diag.Errorf("Virtual CPUs Setting Error: %s", err)
 	}
 
+	// Obtain memory, first minidisk and first network adapter info: from the running guest,
+	// or from the user directory when the guest is stopped (the queries of the running guest fail then)
+	var observed *observedGuest
+	if guestInfo.Output.PowerState == "off" {
+		observed, err = observeStoppedGuest(client, userid)
+	} else {
+		observed, err = observeRunningGuest(client, userid, guestInfo)
+	}
+	if err != nil {
+		return diag.Errorf("%s", err)
+	}
+
 	// Read memory
 	declaredMemory, err := convertToMegabytes(d.Get("memory").(string))
 	if err != nil {
 		return diag.Errorf("Conversion Error: %s", err)
 	}
-	obtainedMemory := guestInfo.Output.MaxMemKB / 1_024
+	obtainedMemory := observed.memoryMB
 	if declaredMemory == obtainedMemory {
 		// do not overwrite memory if value equal but a different unit
 		tflog.Info(ctx, "Not replacing memory size " + d.Get("memory").(string) + " with equal value " + strconv.Itoa(obtainedMemory) + "M")
@@ -316,26 +328,13 @@ func feilongGuestRead(ctx context.Context, d *schema.ResourceData, meta any) dia
 		}
 	}
 
-	// Obtain first minidisk info
-	minidisksInfo, err := client.GetGuestMinidisksInfo(userid)
-	if err != nil {
-		return diag.Errorf("Minidisks Querying Error: %s", err)
-	}
-	if len(minidisksInfo.Output.Minidisks) < 1 {
-		return diag.Errorf("Minidisk Not Found Error")
-	}
-	firstMinidisk := minidisksInfo.Output.Minidisks[0]
-
 	// Read disk size
 	declaredDiskSize, err := convertToMegabytes(d.Get("disk").(string))
 	if err != nil {
 		return diag.Errorf("Conversion Error: %s", err)
 	}
-	if firstMinidisk.DeviceUnits != "Cylinders" {
-		return diag.Errorf("Unknown Minidisk Unit Error: %s", firstMinidisk.DeviceUnits)
-	}
 	// tracks/cylinder=15  blocks/track=12  kilobytes/block=4  15*12*4=720
-	obtainedDiskSize := (firstMinidisk.DeviceSize * 720) / 1_024
+	obtainedDiskSize := (observed.diskCylinders * 720) / 1_024
 	if declaredDiskSize == obtainedDiskSize {
 		// do not overwrite disk size if value equal but a different unit
 		tflog.Info(ctx, "Not replacing disk size " + d.Get("disk").(string) + " with equal value " + strconv.Itoa(obtainedDiskSize) + "M")
@@ -346,18 +345,8 @@ func feilongGuestRead(ctx context.Context, d *schema.ResourceData, meta any) dia
 		}
 	}
 
-	// Obtain first network adapter info
-	adaptersInfo, err := client.GetGuestAdaptersInfo(userid)
-	if err != nil {
-		return diag.Errorf("Network Adapter Info Querying Error: %s", err)
-	}
-	if len(adaptersInfo.Output.Adapters) < 1 {
-		return diag.Errorf("Network Adapter Not Found Error")
-	}
-	firstAdapter := adaptersInfo.Output.Adapters[0]
-
 	// Read virtual switch name
-	err = d.Set("vswitch", firstAdapter.LANName)
+	err = d.Set("vswitch", observed.vswitch)
 	if err != nil {
 		return diag.Errorf("VSwitch Setting Error: %s", err)
 	}
@@ -366,12 +355,12 @@ func feilongGuestRead(ctx context.Context, d *schema.ResourceData, meta any) dia
 
 	// Read MAC address
 	declaredMAC := d.Get("mac").(string)
-	obtainedMAC := firstAdapter.MACAddress
+	obtainedMAC := observed.mac
 	if declaredMAC == "" {
 		// do not manage the MAC address if none was declared
 		tflog.Info(ctx, "Not reading MAC address " + obtainedMAC + " as none was declared")
 	} else if obtainedMAC == "" {
-		// do not overwrite a MAC address with an empty one, for example right after a start
+		// do not overwrite a MAC address with an empty one, for example right after a start or when the guest is stopped
 		tflog.Info(ctx, "Not replacing MAC address " + declaredMAC + " with an empty MAC address")
 	} else if sameMACSuffix(declaredMAC, obtainedMAC) {
 		// do not overwrite a MAC address if last 3 hex bytes are the same
@@ -385,8 +374,11 @@ func feilongGuestRead(ctx context.Context, d *schema.ResourceData, meta any) dia
 
 	// Read IP address
 	declaredIPAddress := d.Get("ip_address").(string)
-	obtainedIPAddress := firstAdapter.IPAddress
-	if firstAdapter.IPVersion == "6" && strings.HasPrefix(obtainedIPAddress, "fe80:") {
+	obtainedIPAddress := observed.ipAddress
+	if !observed.running {
+		// keep the last known IP address while the guest is stopped
+		tflog.Info(ctx, "Not replacing IP address " + declaredIPAddress + " as the guest is stopped")
+	} else if observed.ipVersion == "6" && strings.HasPrefix(obtainedIPAddress, "fe80:") {
 		// do not overwrite an IPv4 address with a link-local IPv6 address
 		tflog.Info(ctx, "Not replacing IP address " + declaredIPAddress + " with an IPv6 link-local address " + obtainedIPAddress)
 	} else {
@@ -428,8 +420,19 @@ func feilongGuestUpdate(ctx context.Context, d *schema.ResourceData, meta any) d
 		return diags
 	}
 
-	// Address changes that require stopping the guest, all together
-	if len(stopReasons(d, allKnown)) > 0 {
+	// Address changes that require stopping the guest, all together;
+	// on a stopped guest, address all the vCPUs and memory changes that way: live resizing requires a running guest
+	offline := len(stopReasons(d, allKnown)) > 0
+	if !offline && d.HasChanges("vcpus", "memory") {
+		oldUserid, _ := d.GetChange("userid")
+		powerState, err := client.GetGuestPowerState(oldUserid.(string))
+		if err != nil {
+			d.Partial(true)
+			return diag.Errorf("Power State Querying Error: %s", err)
+		}
+		offline = powerState.Output == "off"
+	}
+	if offline {
 		diags := updateStoppedGuest(ctx, d, client)
 		if diags.HasError() {
 			return diags
@@ -670,9 +673,16 @@ func updateStoppedGuest(ctx context.Context, d *schema.ResourceData, client feil
 		return diag.Errorf("Cannot change userid \"%s\" to \"%s\": 1 to 8 letters or digits expected", oldUserid, newUserid)
 	}
 	var newMemorySize string
+	resizeMemory := false
 	if d.HasChange("memory") {
-		newMemoryMB, err := convertToMegabytes(newMemoryValue.(string))
+		oldMemoryMB, err := convertToMegabytes(oldMemoryValue.(string))
+		newMemoryMB, err2 := convertToMegabytes(newMemoryValue.(string))
 		if err == nil {
+			err = err2
+		}
+		if err == nil {
+			// do not resize if value equal but a different unit
+			resizeMemory = newMemoryMB != oldMemoryMB
 			newMemorySize, err = resizeMemorySize(newMemoryMB)
 		}
 		if err != nil {
@@ -724,7 +734,7 @@ func updateStoppedGuest(ctx context.Context, d *schema.ResourceData, client feil
 			tflog.Info(ctx, "Changed number of vCPUs from " + strconv.Itoa(oldvCPUsValue.(int)) + " to " + strconv.Itoa(newvCPUsValue.(int)))
 		}
 	}
-	if failure == nil && d.HasChange("memory") {
+	if failure == nil && resizeMemory {
 		resizeMemoryParams := feilong.ResizeGuestMemoryParams {
 			Size:	newMemorySize,
 		}
@@ -804,6 +814,112 @@ func resizeMemorySize(megabytes int) (string, error) {
 		return strconv.Itoa(megabytes / 1024) + "G", nil
 	}
 	return "", fmt.Errorf("cannot express %d megabytes with at most 4 digits in M or G", megabytes)
+}
+
+// What Read() observes of a guest, running or stopped
+type observedGuest struct {
+	running		bool
+	memoryMB	int
+	diskCylinders	int	// size of the first minidisk
+	vswitch		string	// virtual switch of the first network adapter
+	mac		string	// MAC address of the first network adapter, empty if unknown
+	ipAddress	string	// IP address of the first network adapter, unknown when the guest is stopped
+	ipVersion	string
+}
+
+// Observe a running guest
+func observeRunningGuest(client feilong.Client, userid string, guestInfo *feilong.GetGuestInfoResult) (*observedGuest, error) {
+	observed := observedGuest {
+		running:	true,
+		memoryMB:	guestInfo.Output.MaxMemKB / 1_024,
+	}
+
+	minidisksInfo, err := client.GetGuestMinidisksInfo(userid)
+	if err != nil {
+		return nil, fmt.Errorf("Minidisks Querying Error: %s", err)
+	}
+	if len(minidisksInfo.Output.Minidisks) < 1 {
+		return nil, fmt.Errorf("Minidisk Not Found Error")
+	}
+	firstMinidisk := minidisksInfo.Output.Minidisks[0]
+	if firstMinidisk.DeviceUnits != "Cylinders" {
+		return nil, fmt.Errorf("Unknown Minidisk Unit Error: %s", firstMinidisk.DeviceUnits)
+	}
+	observed.diskCylinders = firstMinidisk.DeviceSize
+
+	adaptersInfo, err := client.GetGuestAdaptersInfo(userid)
+	if err != nil {
+		return nil, fmt.Errorf("Network Adapter Info Querying Error: %s", err)
+	}
+	if len(adaptersInfo.Output.Adapters) < 1 {
+		return nil, fmt.Errorf("Network Adapter Not Found Error")
+	}
+	firstAdapter := adaptersInfo.Output.Adapters[0]
+	observed.vswitch = firstAdapter.LANName
+	observed.mac = firstAdapter.MACAddress
+	observed.ipAddress = firstAdapter.IPAddress
+	observed.ipVersion = firstAdapter.IPVersion
+
+	return &observed, nil
+}
+
+// Observe a stopped guest, from its user directory entry, for example:
+//   USER TEST LBYONLY 2G 64G G
+//   NICDEF 1000 TYPE QDIO DEVICES 3 MACID 020504 LAN SYSTEM VSUMA
+//   MDISK 0100 3390 23401 14564 VMPL01 MR
+// (when the guest is stopped, Feilong reports the maximum memory instead of the initial one,
+// and cannot query the minidisks and the network adapters)
+func observeStoppedGuest(client feilong.Client, userid string) (*observedGuest, error) {
+	definition, err := client.ShowGuestDefinition(userid)
+	if err != nil {
+		return nil, fmt.Errorf("Guest Definition Querying Error: %s", err)
+	}
+
+	observed := observedGuest {
+		running:	false,
+		memoryMB:	-1,
+		diskCylinders:	-1,
+	}
+	foundNIC := false
+	for _, line := range definition.Output.UserDirect {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		switch {
+		case fields[0] == "USER" && len(fields) >= 4 && observed.memoryMB < 0:
+			observed.memoryMB, err = convertToMegabytes(fields[3])
+			if err != nil {
+				return nil, fmt.Errorf("Memory Size Error: %s in \"%s\"", err, line)
+			}
+		case fields[0] == "MDISK" && len(fields) >= 5 && observed.diskCylinders < 0:
+			if fields[2] != "3390" {
+				return nil, fmt.Errorf("Unknown Minidisk Unit Error: device type %s", fields[2])
+			}
+			observed.diskCylinders, err = strconv.Atoi(fields[4])
+			if err != nil {
+				return nil, fmt.Errorf("Minidisk Size Error: %s in \"%s\"", err, line)
+			}
+		case fields[0] == "NICDEF" && !foundNIC:
+			foundNIC = true
+			for i := 0; i + 2 < len(fields); i++ {
+				if fields[i] == "LAN" && fields[i + 1] == "SYSTEM" {
+					observed.vswitch = fields[i + 2]
+				}
+			}
+		}
+	}
+	if observed.memoryMB < 0 {
+		return nil, fmt.Errorf("Memory Size Not Found Error")
+	}
+	if observed.diskCylinders < 0 {
+		return nil, fmt.Errorf("Minidisk Not Found Error")
+	}
+	if !foundNIC {
+		return nil, fmt.Errorf("Network Adapter Not Found Error")
+	}
+
+	return &observed, nil
 }
 
 const waitingMsg string = "Still waiting for IP address"

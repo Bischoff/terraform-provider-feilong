@@ -6,6 +6,7 @@ BUGS:
  * vswitch attributes chosen by z/VM caused permanent differences
  * a lost cloud-init disk (for example after a reboot) was not detected, it is now recreated
  * guests created with the default memory size (512M) could not boot, the default is now 2G
+ * a stopped guest could not be read (plan and destroy failed), and its vCPUs and memory could not be increased
 
 FEATURES:
  * update base library to version 0.2.0

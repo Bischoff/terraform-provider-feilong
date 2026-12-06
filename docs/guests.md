@@ -78,7 +78,7 @@ When the configuration of an existing guest changes, the provider applies the ch
 | `userid` | same name, other case | nothing to do |
 | `name`, `image`, `os_version`, `disk`, `adapter_address`, `method`, `ip`, `dns_servers`, `gateway`, `network`, `mac`, `vswitch`, `cloudinit_params` | any | refused: destroy and recreate the guest instead |
 
-When several changes require a stop, they are applied together, with a single stop and restart. When the guest is already stopped, it stays stopped, but `allow_stopping_for_update = true` is still required.
+When several changes require a stop, they are applied together, with a single stop and restart. When the guest is already stopped, it stays stopped, but `allow_stopping_for_update = true` is still required. Increasing the number of vCPUs or the memory size of a stopped guest does not require it: the change is applied while the guest stays stopped. While the guest is stopped, `ip_address` keeps its last known value.
 
 #### What happens when the guest is stopped
 
