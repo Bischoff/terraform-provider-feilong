@@ -9,6 +9,7 @@ BUGS:
  * a stopped guest could not be read (plan and destroy failed), and its vCPUs and memory could not be increased
  * an empty memory or disk size crashed the provider
  * a multicast MAC address reported by z/VM was taken for the MAC address of the guest, and blocked later updates
+ * changing only the unit of the memory size was shown as a change in the plan
 
 FEATURES:
  * update base library to version 0.2.0

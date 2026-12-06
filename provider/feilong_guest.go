@@ -63,6 +63,10 @@ func feilongGuest() *schema.Resource {
 				Optional:	true,
 				// with the default maximum memory of Feilong (64G), Linux needs about 1G at boot
 				Default:	"2G",
+				DiffSuppressFunc: func(k, oldValue, newValue string, d *schema.ResourceData) bool {
+					// do not change anything if value equal but a different unit
+					return sameSize(oldValue, newValue)
+				},
 			},
 			"disk": {
 				Description:	"Disk size of first disk with unit (T, G, M, K, B)",
