@@ -29,7 +29,8 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: 1.22 # Use your desired Go version
+          # build the releases with the latest stable Go: go.mod only sets the minimum version
+          go-version: stable
 
       # NOTE: For Terraform Providers, HashiCorp REQUIRES GPG signing.
       # You need to uncomment and set up the following steps.
