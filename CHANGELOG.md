@@ -1,4 +1,4 @@
-## 0.1.0 - (unreleased)
+## 0.1.0 - 2026-12-06
 
 BUGS:
  * plan and destroy failed when the guest was deleted outside of Terraform
