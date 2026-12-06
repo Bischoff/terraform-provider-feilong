@@ -114,6 +114,7 @@ For more details, refer to the [documentation](docs/README.md).
   * network configuration Update()
   * finish vswitch Update()
 * Support importing existing resources
+* Allow to set up the guest's maximum memory
 * Support more z/VM resources:
   * additional network interfaces
   * minidisk

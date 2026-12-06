@@ -61,7 +61,8 @@ func feilongGuest() *schema.Resource {
 				Description:	"Memory size with unit (G, M, K, B)",
 				Type:		schema.TypeString,
 				Optional:	true,
-				Default:	"512M",
+				// with the default maximum memory of Feilong (64G), Linux needs about 1G at boot
+				Default:	"2G",
 			},
 			"disk": {
 				Description:	"Disk size of first disk with unit (T, G, M, K, B)",
