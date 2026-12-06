@@ -535,9 +535,20 @@ func feilongGuestUpdate(ctx context.Context, d *schema.ResourceData, meta any) d
 		oldValue, newValue := d.GetChange("vswitch")
 		oldVSwitch := oldValue.(string)
 		newVSwitch := newValue.(string)
-		// we could delete the network interface and create a new one, but then it would not be same interface anymore
-		d.Set("vswitch", oldVSwitch)
-		return diag.Errorf("Cannot change virtual switch of main interface from \"%s\" to \"%s\"", oldVSwitch, newVSwitch)
+		ipAddress, err := changeVSwitch(ctx, client, userid, d.Get("adapter_address").(string), oldVSwitch, newVSwitch)
+		if err != nil {
+			oldIPAddress, _ := d.GetChange("ip_address")
+			d.Set("vswitch", oldVSwitch)
+			d.Set("ip_address", oldIPAddress)
+			return diag.Errorf("VSwitch Changing Error: %s", err)
+		}
+		if ipAddress != nil {
+			d.Set("ip_address", *ipAddress)
+		} else {
+			// the IP address is unknown in the plan: keep the last known one
+			oldIPAddress, _ := d.GetChange("ip_address")
+			d.Set("ip_address", oldIPAddress)
+		}
 	}
 
 	return nil
@@ -570,6 +581,15 @@ func sameMACSuffix(mac1 string, mac2 string) bool {
 		return false
 	}
 	return strings.ToLower(mac1[8:]) == strings.ToLower(mac2[8:])
+}
+
+// Tell whether a MAC address "xx:xx:xx:xx:xx:xx" is a multicast address (lowest bit of the first byte set)
+func isMulticastMAC(mac string) bool {
+	if len(mac) < 2 {
+		return false
+	}
+	firstByte, err := strconv.ParseUint(mac[:2], 16, 8)
+	return err == nil && firstByte & 1 == 1
 }
 
 func convertToMegabytes(sizeWithUnit string) (int, error) {
@@ -649,7 +669,19 @@ func stopReasons(d changeGetter, known func(string) bool) []string {
 
 // Refuse at plan time the changes that require stopping the guest, unless explicitly allowed
 func feilongGuestCustomizeDiff(ctx context.Context, d *schema.ResourceDiff, meta any) error {
-	if d.Id() == "" || d.Get("allow_stopping_for_update").(bool) {
+	if d.Id() == "" {
+		return nil
+	}
+
+	// the IP address may change with the network
+	if d.HasChange("vswitch") {
+		err := d.SetNewComputed("ip_address")
+		if err != nil {
+			return err
+		}
+	}
+
+	if d.Get("allow_stopping_for_update").(bool) {
 		return nil
 	}
 	reasons := stopReasons(d, d.NewValueKnown)
@@ -777,6 +809,83 @@ func updateStoppedGuest(ctx context.Context, d *schema.ResourceData, client feil
 	return failure
 }
 
+// Move the first network interface to another vswitch, on the running guest too.
+// Returns the IP address of the interface after the change, or nil if the guest is stopped
+func changeVSwitch(ctx context.Context, client feilong.Client, userid string, vdev string,
+		   oldVSwitch string, newVSwitch string) (*string, error) {
+	powerState, err := client.GetGuestPowerState(userid)
+	if err != nil {
+		return nil, fmt.Errorf("power state querying error: %s", err)
+	}
+	running := powerState.Output == "on"
+
+	// check that the new vswitch exists, before changing anything
+	vswitches, err := client.ListVSwitches()
+	if err != nil {
+		return nil, fmt.Errorf("vswitches listing error: %s", err)
+	}
+	found := false
+	for _, name := range vswitches.Output {
+		if strings.EqualFold(name, newVSwitch) {
+			found = true
+		}
+	}
+	if !found {
+		return nil, fmt.Errorf("vswitch %s does not exist", newVSwitch)
+	}
+
+	err = coupleInterface(client, userid, vdev, newVSwitch, running)
+	if err != nil && oldVSwitch == "" {
+		// the interface was not coupled before
+		return nil, fmt.Errorf("cannot couple interface %s to vswitch %s: %s", vdev, newVSwitch, err)
+	}
+	if err != nil {
+		// a failed coupling may leave the interface of the running guest uncoupled: couple it again to the previous vswitch
+		rollbackErr := coupleInterface(client, userid, vdev, oldVSwitch, running)
+		if rollbackErr != nil {
+			return nil, fmt.Errorf("cannot couple interface %s to vswitch %s: %s; then cannot couple it again to vswitch %s: %s",
+				vdev, newVSwitch, err, oldVSwitch, rollbackErr)
+		}
+		return nil, fmt.Errorf("cannot couple interface %s to vswitch %s: %s", vdev, newVSwitch, err)
+	}
+	tflog.Info(ctx, "Moved interface " + vdev + " of " + userid + " from vswitch " + oldVSwitch + " to vswitch " + newVSwitch)
+
+	if !running {
+		return nil, nil
+	}
+	// the IP address may change, or be lost, with the network
+	var macAddress string
+	var ipAddress string
+	err = getAddresses(client, userid, &macAddress, &ipAddress)
+	if err != nil {
+		// the change is done anyway: the next refresh will read the IP address
+		tflog.Warn(ctx, "Cannot read the IP address of " + userid + " after the vswitch change: " + err.Error())
+		return nil, nil
+	}
+	return &ipAddress, nil
+}
+
+// Couple a network interface to a vswitch, on the running guest too if active is true.
+// Feilong cannot couple an interface that is already coupled in the user directory, so it is uncoupled there first;
+// uncoupling it on the running guest is not needed (the coupling moves it), and fails with Feilong using vmcp
+func coupleInterface(client feilong.Client, userid string, vdev string, vswitch string, active bool) error {
+	couple, uncouple, inactive := true, false, false
+	uncoupleParams := feilong.UpdateGuestNICParams {
+		Couple:		&uncouple,
+		Active:		&inactive,
+	}
+	err := client.UpdateGuestNIC(userid, vdev, &uncoupleParams)
+	if err != nil {
+		return fmt.Errorf("cannot uncouple interface %s in the user directory: %s", vdev, err)
+	}
+	coupleParams := feilong.UpdateGuestNICParams {
+		Couple:		&couple,
+		Active:		&active,
+		VSwitch:	vswitch,
+	}
+	return client.UpdateGuestNIC(userid, vdev, &coupleParams)
+}
+
 // Below this update timeout, the guest could not even be stopped and started again
 const minUpdateTimeout = time.Minute
 
@@ -894,7 +1003,10 @@ func observeRunningGuest(client feilong.Client, userid string, guestInfo *feilon
 	}
 	firstAdapter := adaptersInfo.Output.Adapters[0]
 	observed.vswitch = firstAdapter.LANName
-	observed.mac = firstAdapter.MACAddress
+	if !isMulticastMAC(firstAdapter.MACAddress) {
+		// z/VM may report a multicast address, for example on a network without IPv4 address
+		observed.mac = firstAdapter.MACAddress
+	}
 	observed.ipAddress = firstAdapter.IPAddress
 	observed.ipVersion = firstAdapter.IPVersion
 

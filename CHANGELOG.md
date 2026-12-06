@@ -8,6 +8,7 @@ BUGS:
  * guests created with the default memory size (512M) could not boot, the default is now 2G
  * a stopped guest could not be read (plan and destroy failed), and its vCPUs and memory could not be increased
  * an empty memory or disk size crashed the provider
+ * a multicast MAC address reported by z/VM was taken for the MAC address of the guest, and blocked later updates
 
 FEATURES:
  * update base library to version 0.2.0
@@ -16,6 +17,7 @@ FEATURES:
  * new attribute allow_stopping_for_update: changes that stop the guest, including renaming it, are refused unless it is true
  * timeouts block, to limit the time taken by updates (at least 1 minute)
  * wait until the guest is really logged off before applying changes that require stopping it
+ * change the virtual switch of the first network interface, without stopping the guest
 
 
 ## 0.0.11 - 2026-12-04

@@ -52,7 +52,7 @@ The `feilong_guest` resource sections are optional. They may be used to define t
  * `network` (optional): with `static` method, the network of the first network interface in CIDR notation.
  * `mac` (optional): the desired MAC address of the first network interface of the guest, as 6 hexadecimal digits separated by colons. Only last 3 bytes will be used, the first 3 will be ignored by Feilong. Feilong will set these first 3 bytes arbitrarily.
  * `cloudinit_params` (optional): the path to a local file containing an ISO 9660 image containing cloud-init parameters in the format used by openstack.
- * `vswitch` (optional): the name of the virtual switch to connect to. If omitted, it will be set to `"DEVNET"`.
+ * `vswitch` (optional): the name of the virtual switch to connect to. If omitted, it will be set to `"DEVNET"`. Changing it moves the first network interface to the new virtual switch, without stopping the guest (see [Updating a Guest](#updating-a-guest)).
  * `allow_stopping_for_update` (optional): set it to `true` to allow changes that require stopping and restarting the guest. If omitted, it is `false`, and such changes are refused when planning. See [Updating a Guest](#updating-a-guest).
  * `timeouts` (optional block): `update` is the maximum time to apply a change, including stopping and restarting the guest, as a number followed by s, m or h. If omitted, it is 15 minutes. It must be at least 1 minute. If the guest is not stopped in time, the changes are not applied: the guest is started again if it is stopped by then, otherwise its shutdown goes on and it stays stopped. In that case, wait until the guest is stopped before applying again: a new stop request during the shutdown logs the guest off at once.
 
@@ -76,7 +76,8 @@ When the configuration of an existing guest changes, the provider applies the ch
 | `memory` | decrease | **stop and restart** |
 | `userid` | other name | **stop and restart** (renamed while stopped) |
 | `userid` | same name, other case | nothing to do |
-| `name`, `image`, `os_version`, `disk`, `adapter_address`, `method`, `ip`, `dns_servers`, `gateway`, `network`, `mac`, `vswitch`, `cloudinit_params` | any | refused: destroy and recreate the guest instead |
+| `vswitch` | other virtual switch | live, without stopping the guest; the network of the guest is interrupted briefly, and its IP address may change |
+| `name`, `image`, `os_version`, `disk`, `adapter_address`, `method`, `ip`, `dns_servers`, `gateway`, `network`, `mac`, `cloudinit_params` | any | refused: destroy and recreate the guest instead |
 
 When several changes require a stop, they are applied together, with a single stop and restart. When the guest is already stopped, it stays stopped, but `allow_stopping_for_update = true` is still required. Increasing the number of vCPUs or the memory size of a stopped guest does not require it: the change is applied while the guest stays stopped. While the guest is stopped, `ip_address` keeps its last known value.
 
