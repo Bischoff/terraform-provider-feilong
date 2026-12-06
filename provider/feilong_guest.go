@@ -192,10 +192,18 @@ func (guest *FeilongGuest) Schema(ctx context.Context, req resource.SchemaReques
 			"mac_address": schema.StringAttribute {
 				MarkdownDescription:	"MAC address of first interface after deployment",
 				Computed:		true,
+				PlanModifiers:		[]planmodifier.String {
+					// ModifyPlan() makes it unknown when it may change
+					stringplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"ip_address": schema.StringAttribute {
 				MarkdownDescription:	"IP address of first interface after deployment",
 				Computed:		true,
+				PlanModifiers:		[]planmodifier.String {
+					// ModifyPlan() makes it unknown when it may change
+					stringplanmodifier.UseStateForUnknown(),
+				},
 			},
 		},
 
@@ -604,13 +612,15 @@ func (guest *FeilongGuest) Update(ctx context.Context, req resource.UpdateReques
 		}
 	}
 
-	// Get computed values (they are unknown in the plan); while the guest is stopped, keep the last known ones
+	// Get computed values when they are unknown in the plan; while the guest is stopped, keep the last known ones
 	powerState, err := client.GetGuestPowerState(userid)
 	if err != nil {
 		resp.Diagnostics.AddError("Power State Querying Error", fmt.Sprintf("Got error: %s", err))
 		return
 	}
-	if powerState.Output == "off" {
+	if !data.MACAddress.IsUnknown() && !data.IPAddress.IsUnknown() {
+		// the plan kept the values from the state: the changes cannot affect them
+	} else if powerState.Output == "off" {
 		data.MACAddress = state.MACAddress
 		data.IPAddress = state.IPAddress
 	} else {
@@ -655,6 +665,16 @@ func (guest *FeilongGuest) ModifyPlan(ctx context.Context, req resource.ModifyPl
 	// the guest is recreated when the disk size changes: nothing needs stopping it
 	if plan.Disk.IsUnknown() || !sameSize(state.Disk.ValueString(), plan.Disk.ValueString()) {
 		return
+	}
+
+	// The addresses keep their values from the state, unless the changes may affect them
+	if addressesMayChange(&state, &plan) {
+		plan.MACAddress = types.StringUnknown()
+		plan.IPAddress = types.StringUnknown()
+		resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
 	}
 
 	// Refuse update timeouts too short to stop and restart the guest
@@ -795,6 +815,20 @@ func stopReasons(state *FeilongGuestModel, plan *FeilongGuestModel) []string {
 		}
 	}
 	return reasons
+}
+
+// Tell whether the planned changes may change the MAC or IP address of the guest:
+// changes to the network, or changes that stop and restart the guest.
+// Unknown values may hide such changes
+func addressesMayChange(state *FeilongGuestModel, plan *FeilongGuestModel) bool {
+	if plan.UserId.IsUnknown() || plan.VCPUs.IsUnknown() || plan.Memory.IsUnknown() ||
+	   plan.VSwitch.IsUnknown() || plan.MAC.IsUnknown() {
+		return true
+	}
+	if !plan.VSwitch.Equal(state.VSwitch) || !plan.MAC.Equal(state.MAC) {
+		return true
+	}
+	return len(stopReasons(state, plan)) > 0
 }
 
 // Stop the guest if needed, apply the changes that require it, and start the guest again.
