@@ -39,7 +39,7 @@ The `feilong_guest` resource sections are optional. They may be used to define t
 
  * `name` (mandatory): any arbitrary name to identify this resource. Please try to make it unique.
  * `memory` (optional): desired memory size, as an integer number followed by B, K, M, or G. If omitted, it will be set to `2G`. Decreasing it requires stopping the guest (see [Updating a Guest](#updating-a-guest)).
- * `disk` (optional): desired disk size, as an integer number followed by B, K, M, or G. If omitted, it will be set to `10G`.
+ * `disk` (optional): desired disk size, as an integer number followed by B, K, M, or G. If omitted, it will be set to `10G`. Changing it destroys the guest and creates it again (see [Replacing a Guest](#replacing-a-guest)).
  * `image` (mandatory): the image used to create the guest. This image has to be prepared as explained in Feilong documentation.
  * `os_version` (mandatory): the Operating System flavour used to configure the network interfaces, for example `"sles15.7"` will prepare files for Wicked.
  * `userid` (optional): the desired name of the guest on the z/VM side, maximum 8 characters, all capital letters. If omitted, it will be derived from the `name`. Changing it renames the guest, which requires stopping it (see [Updating a Guest](#updating-a-guest)). The rename operation requires z/VM 7.4 with APAR VM66893.
@@ -77,7 +77,9 @@ When the configuration of an existing guest changes, the provider applies the ch
 | `userid` | other name | **stop and restart** (renamed while stopped) |
 | `userid` | same name, other case | nothing to do |
 | `vswitch` | other virtual switch | live, without stopping the guest; the network of the guest is interrupted briefly, and its IP address may change |
-| `name`, `image`, `os_version`, `disk`, `adapter_address`, `method`, `ip`, `dns_servers`, `gateway`, `network`, `mac`, `cloudinit_params` | any | refused: destroy and recreate the guest instead |
+| `disk` | other size | **destroy and recreate** (see [Replacing a Guest](#replacing-a-guest)) |
+| `disk` | same size, other unit | nothing to do |
+| `name`, `image`, `os_version`, `adapter_address`, `method`, `ip`, `dns_servers`, `gateway`, `network`, `mac`, `cloudinit_params` | any | refused: destroy and recreate the guest instead |
 
 When several changes require a stop, they are applied together, with a single stop and restart. When the guest is already stopped, it stays stopped, but `allow_stopping_for_update = true` is still required. Increasing the number of vCPUs or the memory size of a stopped guest does not require it: the change is applied while the guest stays stopped. While the guest is stopped, `ip_address` keeps its last known value.
 
@@ -93,3 +95,27 @@ If a service needs more time to stop, stop it by yourself before applying the ch
 After the change, the guest is started again, and the provider waits until it obtains its IP address. If a change fails while the guest is stopped, the provider still tries to start it again.
 
 > **Warning:** decreasing the memory too much leaves a guest that cannot start. Feilong defines the guests with a maximum memory of 64 GB by default (`user_default_max_memory` in its configuration), and Linux needs about 1/64 of that maximum at boot, around 1 GB, to manage the memory that can be added later. With this default, keep at least 2 GB.
+
+
+### Replacing a Guest
+
+> **Warning:** replacing a guest destroys it, with all the data on its disk, and creates it again from its image, as when it was created the first time.
+
+Changing the disk size replaces the guest: z/VM cannot grow the disk of a Linux guest while keeping its contents. `terraform plan` shows it with `-/+` and "must be replaced". The guest is destroyed first, then created again with the same name; `allow_stopping_for_update` does not apply.
+
+The new guest is a fresh installation:
+
+ * the data on its disk is lost, and the operating system creates new SSH host keys at first boot;
+ * unless `mac` is set, its MAC address may change, and with it an IP address obtained by DHCP;
+ * the changes made to the guest outside of Terraform are lost too, including those made to its z/VM user directory entry (links, disks, privileges...).
+
+To make Terraform refuse any plan that destroys the guest, including a replacement, use the `prevent_destroy` lifecycle argument:
+
+```terraform
+resource "feilong_guest" "opensuse" {
+  ...
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+```

@@ -18,6 +18,7 @@ FEATURES:
  * timeouts block, to limit the time taken by updates (at least 1 minute)
  * wait until the guest is really logged off before applying changes that require stopping it
  * change the virtual switch of the first network interface, without stopping the guest
+ * change the disk size by destroying and recreating the guest
 
 
 ## 0.0.11 - 2026-12-04

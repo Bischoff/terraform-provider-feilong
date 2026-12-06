@@ -70,6 +70,12 @@ func feilongGuest() *schema.Resource {
 				Optional:	true,
 				Default:	"10G",
 				// we could use the size of the image file instead
+				// z/VM cannot grow the minidisk of a Linux guest while keeping its contents
+				ForceNew:	true,
+				DiffSuppressFunc: func(k, oldValue, newValue string, d *schema.ResourceData) bool {
+					// do not recreate the guest if value equal but a different unit
+					return sameSize(oldValue, newValue)
+				},
 			},
 			"image": {
 				Description:	"Image name",
@@ -490,29 +496,6 @@ func feilongGuestUpdate(ctx context.Context, d *schema.ResourceData, meta any) d
 		}
 	}
 
-	// Address main disk size changes
-	if d.HasChanges("disk") {
-		oldValue, newValue := d.GetChange("disk")
-		oldDiskMB, err := convertToMegabytes(oldValue.(string))
-		if err != nil {
-			d.Set("disk", oldValue.(string))
-			return diag.Errorf("Conversion Error: %s", err)
-		}
-		newDiskMB, err := convertToMegabytes(newValue.(string))
-		if err != nil {
-			d.Set("disk", oldValue.(string))
-			return diag.Errorf("Conversion Error: %s", err)
-		}
-		if newDiskMB != oldDiskMB {
-			// we could remove the old disk and recreate a new one, but then all the user data would be lost
-			d.Set("disk", oldValue.(string))
-			return diag.Errorf("Cannot change main disk size from %s to %s", oldValue.(string), newValue.(string))
-		} else {
-			// do not change disk size if value equal but a different unit
-			tflog.Info(ctx, "Not replacing disk size " + oldValue.(string) + " with equal value " + newValue.(string))
-		}
-	}
-
 	// Address desired MAC changes
 	if d.HasChange("mac") {
 		oldValue, newValue := d.GetChange("mac")
@@ -634,6 +617,13 @@ type changeGetter interface {
 	HasChange(key string) bool
 }
 
+// Tell whether two sizes with units are equal, for example "10G" and "10240M"
+func sameSize(size1 string, size2 string) bool {
+	megabytes1, err1 := convertToMegabytes(size1)
+	megabytes2, err2 := convertToMegabytes(size2)
+	return err1 == nil && err2 == nil && megabytes1 == megabytes2
+}
+
 func allKnown(key string) bool {
 	return true
 }
@@ -678,6 +668,14 @@ func feilongGuestCustomizeDiff(ctx context.Context, d *schema.ResourceDiff, meta
 		err := d.SetNewComputed("ip_address")
 		if err != nil {
 			return err
+		}
+	}
+
+	// the guest is recreated when the disk size changes: nothing needs stopping it
+	if d.HasChange("disk") {
+		oldValue, newValue := d.GetChange("disk")
+		if !d.NewValueKnown("disk") || !sameSize(oldValue.(string), newValue.(string)) {
+			return nil
 		}
 	}
 
