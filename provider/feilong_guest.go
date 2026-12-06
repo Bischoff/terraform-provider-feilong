@@ -603,9 +603,11 @@ func (guest *FeilongGuest) Update(ctx context.Context, req resource.UpdateReques
 	oldVSwitch := state.VSwitch.ValueString()
 	newVSwitch := data.VSwitch.ValueString()
 	if newVSwitch != oldVSwitch {
-		// we could delete the network interface and create a new one, but then it would not be same interface anymore
-		resp.Diagnostics.AddError("Immutable Value", fmt.Sprintf("Cannot change virtual switch of main interface from \"%s\" to \"%s\"", oldVSwitch, newVSwitch))
-		return
+		err := changeVSwitch(ctx, client, userid, data.AdapterAddress.ValueString(), oldVSwitch, newVSwitch)
+		if err != nil {
+			resp.Diagnostics.AddError("VSwitch Changing Error", fmt.Sprintf("Got error: %s", err))
+			return
+		}
 	}
 
 	// Get computed values (they are unknown in the plan); while the guest is stopped, keep the last known ones
@@ -625,7 +627,12 @@ func (guest *FeilongGuest) Update(ctx context.Context, req resource.UpdateReques
 			resp.Diagnostics.AddError("Error Reading the IP Address", fmt.Sprintf("Got error: %s", err))
 			return
 		}
-		data.MACAddress = types.StringValue(macAddress)
+		if macAddress == "" || isMulticastMAC(macAddress) {
+			// z/VM may report a multicast address, for example on a network without IPv4 address
+			data.MACAddress = state.MACAddress
+		} else {
+			data.MACAddress = types.StringValue(macAddress)
+		}
 		data.IPAddress = types.StringValue(ipAddress)
 	}
 
@@ -713,6 +720,15 @@ func sameMACSuffix(mac1 string, mac2 string) bool {
 		return false
 	}
 	return strings.ToLower(mac1[8:]) == strings.ToLower(mac2[8:])
+}
+
+// Tell whether a MAC address "xx:xx:xx:xx:xx:xx" is a multicast address (lowest bit of the first byte set)
+func isMulticastMAC(mac string) bool {
+	if len(mac) < 2 {
+		return false
+	}
+	firstByte, err := strconv.ParseUint(mac[:2], 16, 8)
+	return err == nil && firstByte & 1 == 1
 }
 
 func convertToMegabytes(sizeWithUnit string) (int, error) {
@@ -890,6 +906,69 @@ func updateStoppedGuest(ctx context.Context, client *feilong.Client, state *Feil
 	return diags
 }
 
+// Move the first network interface to another vswitch, on the running guest too
+func changeVSwitch(ctx context.Context, client *feilong.Client, userid string, vdev string,
+		   oldVSwitch string, newVSwitch string) error {
+	powerState, err := client.GetGuestPowerState(userid)
+	if err != nil {
+		return fmt.Errorf("power state querying error: %s", err)
+	}
+	running := powerState.Output == "on"
+
+	// check that the new vswitch exists, before changing anything
+	vswitches, err := client.ListVSwitches()
+	if err != nil {
+		return fmt.Errorf("vswitches listing error: %s", err)
+	}
+	found := false
+	for _, name := range vswitches.Output {
+		if strings.EqualFold(name, newVSwitch) {
+			found = true
+		}
+	}
+	if !found {
+		return fmt.Errorf("vswitch %s does not exist", newVSwitch)
+	}
+
+	err = coupleInterface(client, userid, vdev, newVSwitch, running)
+	if err != nil && oldVSwitch == "" {
+		// the interface was not coupled before
+		return fmt.Errorf("cannot couple interface %s to vswitch %s: %s", vdev, newVSwitch, err)
+	}
+	if err != nil {
+		// a failed coupling may leave the interface of the running guest uncoupled: couple it again to the previous vswitch
+		rollbackErr := coupleInterface(client, userid, vdev, oldVSwitch, running)
+		if rollbackErr != nil {
+			return fmt.Errorf("cannot couple interface %s to vswitch %s: %s; then cannot couple it again to vswitch %s: %s",
+				vdev, newVSwitch, err, oldVSwitch, rollbackErr)
+		}
+		return fmt.Errorf("cannot couple interface %s to vswitch %s: %s", vdev, newVSwitch, err)
+	}
+	tflog.Info(ctx, "Moved interface " + vdev + " of " + userid + " from vswitch " + oldVSwitch + " to vswitch " + newVSwitch)
+	return nil
+}
+
+// Couple a network interface to a vswitch, on the running guest too if active is true.
+// Feilong cannot couple an interface that is already coupled in the user directory, so it is uncoupled there first;
+// uncoupling it on the running guest is not needed (the coupling moves it), and fails with Feilong using vmcp
+func coupleInterface(client *feilong.Client, userid string, vdev string, vswitch string, active bool) error {
+	couple, uncouple, inactive := true, false, false
+	uncoupleParams := feilong.UpdateGuestNICParams {
+		Couple:		&uncouple,
+		Active:		&inactive,
+	}
+	err := client.UpdateGuestNIC(userid, vdev, &uncoupleParams)
+	if err != nil {
+		return fmt.Errorf("cannot uncouple interface %s in the user directory: %s", vdev, err)
+	}
+	coupleParams := feilong.UpdateGuestNICParams {
+		Couple:		&couple,
+		Active:		&active,
+		VSwitch:	vswitch,
+	}
+	return client.UpdateGuestNIC(userid, vdev, &coupleParams)
+}
+
 // Enough for the operating system to shut down, for the guest to start again, and for the IP address to be obtained
 const defaultUpdateTimeout = 15 * time.Minute
 
@@ -1015,7 +1094,10 @@ func observeRunningGuest(client *feilong.Client, userid string, guestInfo *feilo
 	}
 	firstAdapter := adaptersInfo.Output.Adapters[0]
 	observed.vswitch = firstAdapter.LANName
-	observed.mac = firstAdapter.MACAddress
+	if !isMulticastMAC(firstAdapter.MACAddress) {
+		// z/VM may report a multicast address, for example on a network without IPv4 address
+		observed.mac = firstAdapter.MACAddress
+	}
 	observed.ipAddress = firstAdapter.IPAddress
 	observed.ipVersion = firstAdapter.IPVersion
 
