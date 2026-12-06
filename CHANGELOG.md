@@ -9,6 +9,7 @@ BUGS:
  * importing a resource failed with an internal error, import is now explicitly not supported
  * guests created with the default memory size (512M) could not boot, the default is now 2G
  * a stopped guest could not be read (plan and destroy failed), and its vCPUs and memory could not be increased
+ * an empty memory or disk size crashed the provider
 
 FEATURES:
  * update base library to version 0.2.0
