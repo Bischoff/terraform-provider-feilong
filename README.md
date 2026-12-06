@@ -9,7 +9,7 @@ The code for terraform 0.13.4 (protocol version 5) is in `terraform-protocol-5` 
 ## Requirements
 
 - [Terraform](https://developer.hashicorp.com/terraform/downloads) >= 1.0.10 or [OpenTofu](https://opentofu.org/docs/intro/install/) >= 1.6.0
-- [Go](https://golang.org/doc/install) >= 1.21
+- [Go](https://golang.org/doc/install) >= 1.24
 
 
 ## Building The Provider
