@@ -573,6 +573,9 @@ func sameMACSuffix(mac1 string, mac2 string) bool {
 }
 
 func convertToMegabytes(sizeWithUnit string) (int, error) {
+	if sizeWithUnit == "" {
+		return 0, errors.New("Size must be an integer number followed by a unit")
+	}
 	lastButOne := len(sizeWithUnit) - 1
 
 	size, err := strconv.Atoi(sizeWithUnit[:lastButOne])
