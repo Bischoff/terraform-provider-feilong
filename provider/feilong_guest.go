@@ -501,9 +501,7 @@ func (guest *FeilongGuest) Update(ctx context.Context, req resource.UpdateReques
 		offline = powerState.Output == "off"
 	}
 	if offline {
-		// enough for the operating system to shut down, for the guest to start again,
-		// and for the IP address to be obtained
-		updateTimeout, diags := data.Timeouts.Update(ctx, 15 * time.Minute)
+		updateTimeout, diags := data.Timeouts.Update(ctx, defaultUpdateTimeout)
 		resp.Diagnostics.Append(diags...)
 		if resp.Diagnostics.HasError() {
 			return
@@ -650,6 +648,19 @@ func (guest *FeilongGuest) ModifyPlan(ctx context.Context, req resource.ModifyPl
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// Refuse update timeouts too short to stop and restart the guest
+	// (an unknown value gives the default, and is checked again at apply time, once known)
+	updateTimeout, diags := plan.Timeouts.Update(ctx, defaultUpdateTimeout)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if updateTimeout < minUpdateTimeout {
+		resp.Diagnostics.AddAttributeError(path.Root("timeouts").AtName("update"), "Update Timeout Too Short",
+			fmt.Sprintf("The update timeout (%s) must be at least %s", updateTimeout, minUpdateTimeout))
 		return
 	}
 
@@ -808,7 +819,7 @@ func updateStoppedGuest(ctx context.Context, client *feilong.Client, state *Feil
 	if wasOn {
 		err = stopGuest(ctx, client, oldUserid, timeout)
 		if err != nil {
-			diags.AddError("Shutdown Error", fmt.Sprintf("Got error: %s", err))
+			diags.Append(stopFailure(client, oldUserid, err)...)
 			return diags
 		}
 	}
@@ -876,15 +887,26 @@ func updateStoppedGuest(ctx context.Context, client *feilong.Client, state *Feil
 	return diags
 }
 
+// Enough for the operating system to shut down, for the guest to start again, and for the IP address to be obtained
+const defaultUpdateTimeout = 15 * time.Minute
+
+// Below this update timeout, the guest could not even be stopped and started again
+const minUpdateTimeout = time.Minute
+
 // Ask the operating system to shut down, then wait until the guest is logged off.
 // Feilong may stop waiting before the guest is logged off, or log it off too early
 // (see https://github.com/openmainframeproject/feilong/issues/1013)
 func stopGuest(ctx context.Context, client *feilong.Client, userid string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 
-	// stay below the usual HTTP timeouts of the web server and of the client (300 seconds)
+	// stay below the usual HTTP timeouts of the web server and of the client (300 seconds),
+	// and within the update timeout: the request cannot be interrupted
+	softStopTimeout := 240
+	if seconds := int(timeout.Seconds()); seconds < softStopTimeout {
+		softStopTimeout = seconds
+	}
 	softStopParams := feilong.SoftStopGuestParams {
-		Timeout:	240,
+		Timeout:	softStopTimeout,
 	}
 	softStopErr := client.SoftStopGuest(userid, &softStopParams)
 	if softStopErr != nil {
@@ -908,9 +930,35 @@ func stopGuest(ctx context.Context, client *feilong.Client, userid string, timeo
 	}
 	_, err := stateConf.WaitForStateContext(ctx)
 	if err != nil && softStopErr != nil {
-		return fmt.Errorf("%s (after soft stop error: %s)", err, softStopErr)
+		return fmt.Errorf("the guest was not stopped within the update timeout (%s): %s (after soft stop error: %s)", timeout, err, softStopErr)
 	}
-	return err
+	if err != nil {
+		return fmt.Errorf("the guest was not stopped within the update timeout (%s): %s", timeout, err)
+	}
+	return nil
+}
+
+// After the guest was not stopped in time: start it again if it is stopped by now, or tell what to expect
+func stopFailure(client *feilong.Client, userid string, stopErr error) diag.Diagnostics {
+	var diags diag.Diagnostics
+	powerState, err := client.GetGuestPowerState(userid)
+	if err != nil {
+		diags.AddError("Shutdown Error", fmt.Sprintf("Got error: %s; power state unknown: %s", stopErr, err))
+		return diags
+	}
+	if powerState.Output == "off" {
+		err = client.StartGuest(userid, nil)
+		if err != nil {
+			diags.AddError("Shutdown Error", fmt.Sprintf("Got error: %s; the guest was stopped too late and could not be started again: %s", stopErr, err))
+			return diags
+		}
+		diags.AddError("Shutdown Error", fmt.Sprintf("Got error: %s; the guest was stopped too late, and was started again without the changes", stopErr))
+		return diags
+	}
+	// a new stop request during the shutdown would log the guest off at once (seen with Feilong using SMAPI)
+	diags.AddError("Shutdown Error", fmt.Sprintf("Got error: %s; the operating system may still be shutting down: the guest will then stay stopped, without the changes. " +
+		"Wait until it is stopped before applying again: a new stop request would log it off at once", stopErr))
+	return diags
 }
 
 // Memory size in the format expected by the resize functions of Feilong: 1 to 4 digits, then M or G
