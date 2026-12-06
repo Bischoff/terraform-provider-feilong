@@ -9,7 +9,7 @@ The code for terraform 1.0.10 (protocol version 6) is in `main` branch.
 ## Requirements
 
 - [Terraform](https://developer.hashicorp.com/terraform/downloads) >= 0.13.4 or [OpenTofu](https://opentofu.org/docs/intro/install/) >= 1.6.0
-- [Go](https://golang.org/doc/install) >= 1.21
+- [Go](https://golang.org/doc/install) >= 1.24
 
 
 ## Building The Provider

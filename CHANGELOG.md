@@ -1,5 +1,8 @@
 ## 0.1.1 - (unreleased)
 
+FEATURES:
+ * require Go 1.24 or later (Go 1.21 is not supported anymore)
+
 
 ## 0.1.0 - 2026-12-06
 
