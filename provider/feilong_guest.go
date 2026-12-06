@@ -114,6 +114,18 @@ func (guest *FeilongGuest) Schema(ctx context.Context, req resource.SchemaReques
 				Computed:		true,
 				Default:		stringdefault.StaticString("10G"),
 				// we could use the size of the image file instead
+				PlanModifiers:		[]planmodifier.String {
+					// z/VM cannot grow the minidisk of a Linux guest while keeping its contents
+					stringplanmodifier.RequiresReplaceIf(
+						func(ctx context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
+							// do not recreate the guest if value equal but a different unit
+							resp.RequiresReplace = req.PlanValue.IsUnknown() ||
+								!sameSize(req.StateValue.ValueString(), req.PlanValue.ValueString())
+						},
+						"Changing the disk size destroys the guest and creates it again",
+						"Changing the disk size destroys the guest and creates it again",
+					),
+				},
 			},
 			"image": schema.StringAttribute {
 				MarkdownDescription:	"Image name",
@@ -559,30 +571,6 @@ func (guest *FeilongGuest) Update(ctx context.Context, req resource.UpdateReques
 		}
 	}
 
-	// Address main disk size changes
-	oldDisk := state.Disk.ValueString()
-	newDisk := data.Disk.ValueString()
-	if newDisk != oldDisk {
-		oldDiskMB, err := convertToMegabytes(oldDisk)
-		if err != nil {
-			resp.Diagnostics.AddError("Conversion Error", fmt.Sprintf("Got error: %s", err))
-			return
-		}
-		newDiskMB, err := convertToMegabytes(newDisk)
-		if err != nil {
-			resp.Diagnostics.AddError("Conversion Error", fmt.Sprintf("Got error: %s", err))
-			return
-		}
-		if newDiskMB != oldDiskMB {
-			// we could remove the old disk and recreate a new one, but then all the user data would be lost
-			resp.Diagnostics.AddError("Immutable Value", fmt.Sprintf("Cannot change main disk size from %s to %s", oldDisk, newDisk))
-			return
-		} else {
-			// do not change disk size if value equal but a different unit
-			tflog.Info(ctx, "Not replacing disk size " + oldDisk + " with equal value " + newDisk)
-		}
-	}
-
 	// Address desired MAC changes
 	oldMac := state.MAC.ValueString()
 	newMac := data.MAC.ValueString()
@@ -658,6 +646,11 @@ func (guest *FeilongGuest) ModifyPlan(ctx context.Context, req resource.ModifyPl
 		return
 	}
 
+	// the guest is recreated when the disk size changes: nothing needs stopping it
+	if plan.Disk.IsUnknown() || !sameSize(state.Disk.ValueString(), plan.Disk.ValueString()) {
+		return
+	}
+
 	// Refuse update timeouts too short to stop and restart the guest
 	// (an unknown value gives the default, and is checked again at apply time, once known)
 	updateTimeout, diags := plan.Timeouts.Update(ctx, defaultUpdateTimeout)
@@ -729,6 +722,13 @@ func isMulticastMAC(mac string) bool {
 	}
 	firstByte, err := strconv.ParseUint(mac[:2], 16, 8)
 	return err == nil && firstByte & 1 == 1
+}
+
+// Tell whether two sizes with units are equal, for example "10G" and "10240M"
+func sameSize(size1 string, size2 string) bool {
+	megabytes1, err1 := convertToMegabytes(size1)
+	megabytes2, err2 := convertToMegabytes(size2)
+	return err1 == nil && err2 == nil && megabytes1 == megabytes2
 }
 
 func convertToMegabytes(sizeWithUnit string) (int, error) {
