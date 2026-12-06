@@ -178,6 +178,32 @@ func (m keepUndeclaredModifier) PlanModifyInt64(ctx context.Context, req planmod
 	}
 }
 
+// Plan modifier for sizes with units: when the size is equal but with a different unit,
+// for example "10G" and "10240M", keep the value from the state, so that nothing changes
+type keepEqualSizeModifier struct{}
+
+func keepEqualSize() keepEqualSizeModifier {
+	return keepEqualSizeModifier{}
+}
+
+func (m keepEqualSizeModifier) Description(ctx context.Context) string {
+	return "keep the value from the state when the size is equal but with a different unit"
+}
+
+func (m keepEqualSizeModifier) MarkdownDescription(ctx context.Context) string {
+	return m.Description(ctx)
+}
+
+func (m keepEqualSizeModifier) PlanModifyString(ctx context.Context, req planmodifier.StringRequest, resp *planmodifier.StringResponse) {
+	// at creation, let Create() use the declared value
+	if req.State.Raw.IsNull() || req.StateValue.IsNull() || req.PlanValue.IsUnknown() {
+		return
+	}
+	if sameSize(req.StateValue.ValueString(), req.PlanValue.ValueString()) {
+		resp.PlanValue = req.StateValue
+	}
+}
+
 // An attribute that cannot be changed after creation, with its description for the error messages
 type immutableAttribute struct {
 	key		string

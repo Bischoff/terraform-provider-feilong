@@ -107,6 +107,10 @@ func (guest *FeilongGuest) Schema(ctx context.Context, req resource.SchemaReques
 				Computed:		true,
 				// with the default maximum memory of Feilong (64G), Linux needs about 1G at boot
 				Default:		stringdefault.StaticString("2G"),
+				PlanModifiers:		[]planmodifier.String {
+					// do not change anything if value equal but a different unit
+					keepEqualSize(),
+				},
 			},
 			"disk": schema.StringAttribute {
 				MarkdownDescription:	"Disk size of first disk with unit (T, G, M, K, B)",
@@ -115,6 +119,8 @@ func (guest *FeilongGuest) Schema(ctx context.Context, req resource.SchemaReques
 				Default:		stringdefault.StaticString("10G"),
 				// we could use the size of the image file instead
 				PlanModifiers:		[]planmodifier.String {
+					// do not change anything if value equal but a different unit
+					keepEqualSize(),
 					// z/VM cannot grow the minidisk of a Linux guest while keeping its contents
 					stringplanmodifier.RequiresReplaceIf(
 						func(ctx context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
