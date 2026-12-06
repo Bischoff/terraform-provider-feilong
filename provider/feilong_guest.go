@@ -105,7 +105,8 @@ func (guest *FeilongGuest) Schema(ctx context.Context, req resource.SchemaReques
 				MarkdownDescription:	"Memory size with unit (G, M, K, B)",
 				Optional:		true,
 				Computed:		true,
-				Default:		stringdefault.StaticString("512M"),
+				// with the default maximum memory of Feilong (64G), Linux needs about 1G at boot
+				Default:		stringdefault.StaticString("2G"),
 			},
 			"disk": schema.StringAttribute {
 				MarkdownDescription:	"Disk size of first disk with unit (T, G, M, K, B)",
