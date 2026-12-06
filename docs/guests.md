@@ -39,7 +39,7 @@ The `feilong_guest` resource sections are optional. They may be used to define t
 
  * `name` (mandatory): any arbitrary name to identify this resource. Please try to make it unique.
  * `memory` (optional): desired memory size, as an integer number followed by B, K, M, or G. If omitted, it will be set to `2G`. Decreasing it requires stopping the guest (see [Updating a Guest](#updating-a-guest)).
- * `disk` (mandatory): desired disk size, as an integer number followed by B, K, M, or G.
+ * `disk` (optional): desired disk size, as an integer number followed by B, K, M, or G. If omitted, it will be set to `10G`.
  * `image` (mandatory): the image used to create the guest. This image has to be prepared as explained in Feilong documentation.
  * `os_version` (mandatory): the Operating System flavour used to configure the network interfaces, for example `"sles15.7"` will prepare files for Wicked.
  * `userid` (optional): the desired name of the guest on the z/VM side, maximum 8 characters, all capital letters. If omitted, it will be derived from the `name`. Changing it renames the guest, which requires stopping it (see [Updating a Guest](#updating-a-guest)). The rename operation requires z/VM 7.4 with APAR VM66893.
