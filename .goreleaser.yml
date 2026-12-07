@@ -15,8 +15,15 @@ project_name: terraform-provider-feilong
 # ----------------------------------------------------------------
 builds:
   - id: provider
-    # Set the name of the final executable binary.
-    binary: '{{ .ProjectName }}'
+    # Set the name of the final executable binary,
+    # as the Terraform registry expects it: terraform-provider-feilong_v0.1.1
+    binary: '{{ .ProjectName }}_v{{ .Version }}'
+    # Reproducible builds
+    mod_timestamp: '{{ .CommitTimestamp }}'
+    flags:
+      - -trimpath
+    ldflags:
+      - '-s -w'
     # Use CGO_ENABLED=0 for static binaries
     env:
       - CGO_ENABLED=0
@@ -37,15 +44,14 @@ builds:
 # ----------------------------------------------------------------
 archives:
   - id: tgz-archives
-    # Include all builds defined above
-    builds:
+    # Include all builds defined above (by their id)
+    ids:
       - provider
-    # Use tar.gz for Linux/macOS and zip for Windows, as is standard
+    # The Terraform registry only uses zip archives
     formats:
-      - tar.gz
       - zip
-    # This template creates the files you need:
-    # e.g., terraform-provider-feilong_0.0.10_linux_amd64.tar.gz
+    # This template creates the files the registry needs:
+    # e.g., terraform-provider-feilong_0.1.1_linux_amd64.zip
     name_template: '{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}'
     # Strip the binary's version from the archive file structure
     # (not in this version of go releaser)
@@ -58,14 +64,33 @@ archives:
 # 3. Checksum Section (Ensures file integrity)
 # ----------------------------------------------------------------
 checksum:
-  name_template: '{{ .ProjectName }}_{{ .Version }}_checksums.txt'
+  # The Terraform registry needs this exact name, and the manifest in the sums
+  name_template: '{{ .ProjectName }}_{{ .Version }}_SHA256SUMS'
   algorithm: sha256
+  extra_files:
+    - glob: 'terraform-registry-manifest.json'
+      name_template: '{{ .ProjectName }}_{{ .Version }}_manifest.json'
+
+# ----------------------------------------------------------------
+# 3bis. Signature Section (Required by the Terraform registry)
+# ----------------------------------------------------------------
+signs:
+  - artifacts: checksum
+    args:
+      # non-interactive, with the key imported by the GitHub workflow
+      - "--batch"
+      - "--local-user"
+      - "{{ .Env.GPG_FINGERPRINT }}"
+      - "--output"
+      - "${signature}"
+      - "--detach-sign"
+      - "${artifact}"
 
 # ----------------------------------------------------------------
 # 4. Snapshot Section (For local development testing)
 # ----------------------------------------------------------------
 snapshot:
-  name_template: "{{ .Tag }}-next"
+  version_template: "{{ .Tag }}-next"
 
 # ----------------------------------------------------------------
 # 5. Release Section (Publishes to GitHub Releases)
@@ -76,3 +101,11 @@ release:
   # Delete the existing asset
   # and retry the upload if it encounters the 'already_exists' (422) error.
   replace_existing_artifacts: true
+  # Publish the registry manifest next to the archives
+  extra_files:
+    - glob: 'terraform-registry-manifest.json'
+      name_template: '{{ .ProjectName }}_{{ .Version }}_manifest.json'
+
+# No generated changelog: we have CHANGELOG.md
+changelog:
+  disable: true
