@@ -1,4 +1,7 @@
-## 0.1.1 - (unreleased)
+## 0.1.1 - 2026-12-07
+
+BUGS:
+ * releases were not published in the Terraform registry anymore
 
 FEATURES:
  * require Go 1.24 or later (Go 1.21 is not supported anymore)
