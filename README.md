@@ -116,7 +116,7 @@ $ tofu apply
 $ tofu destroy
 ```
 
-For more details, refer to the [documentation](docs/README.md).
+For more details, refer to the [documentation](docs/index.md).
 
 
 ## To Do

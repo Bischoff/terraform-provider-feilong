@@ -12,7 +12,7 @@ resource "feilong_cloudinit_params" "cloudinit" {
 
 It creates a file inside `/tmp/terraform-provider-feilong/` on the local machine. When Feilong needs it, it can upload it.
 
-This upload mechanism implies that you store the SSH public key of the `zvm_guest` user on the Feilong connector into your file `.ssh/authorized_keys`. See the [Global Options](global-options.md) chapter for more details on how to declare the local user to Feilong.
+This upload mechanism implies that you store the SSH public key of the `zvm_guest` user on the Feilong connector into your file `.ssh/authorized_keys`. See the [Configuration of the Provider](../guides/configuration.md) guide for more details on how to declare the local user to Feilong.
 
 You can then reference those files from your Feilong guests declarations.
 
