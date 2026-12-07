@@ -1,9 +1,9 @@
 # Terraform Feilong Provider
 
-This terraform provider enables to deploy s390 virtual machines on z/VM via Feilong.
+This terraform provider enables to deploy s390 virtual machines on z/VM via [Feilong](https://openmainframeproject.org/projects/feilong/).
 
 **NOTE:** this is the branch for terraform 0.13.4 (protocol version 5).
-The code for terraform 1.0.10 (protocol version 6) is in `main` branch.
+The code for terraform 1.0.10 and upper (protocol version 6) is in `main` branch.
 
 
 ## Requirements
@@ -111,15 +111,15 @@ For more details, refer to the [documentation](docs/README.md).
 ## To Do
 
 * Write missing CRUD functions:
-  * network configuration Update()
-  * finish vswitch Update()
-* Support importing existing resources
+  * network configuration Update() (adapter address, IP settings)
+  * finish vswitch Update() (recreate when needed)
 * Allow to set up the guest's maximum memory
 * Support more z/VM resources:
   * additional network interfaces
   * minidisk
   * fiber channel
   * other?
+* Support importing existing resources
 * Resurrect acceptance tests
 
 Your help is welcome!
