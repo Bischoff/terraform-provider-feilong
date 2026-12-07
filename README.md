@@ -76,15 +76,16 @@ provider "feilong" {
 }
 
 resource "feilong_guest" "opensuse" {
-  name   = "leap"                  // arbitrary name for the resource
+  name = "leap"                    // arbitrary name for the resource
   memory = "2G"                    // memory size
-  disk   = "20G"                   // disk size of first disk
-  image  = "opensuse155"           // image
+  disk = "20G"                     // disk size of first disk
+  image = "opensuse156"            // image
+  os_version = "sles15.6"          // OS version
 
   // optional parameters:
   userid = "LINUX097"              // name for z/VM
-  vcpus  = 2                       // virtual CPUs count
-  mac    = "12:34:56:78:9a:bc"     // MAC address of first interface
+  vcpus = 2                        // virtual CPUs count
+  mac = "12:34:56:78:9a:bc"        // MAC address of first interface
                                    // (first 3 bytes may be changed by Feilong)
 }
 ```

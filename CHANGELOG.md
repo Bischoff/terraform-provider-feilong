@@ -3,6 +3,9 @@
 BUGS:
  * documentation was not following the structure for providers
 
+FEATURES:
+ * explain the operating system versions accepted by Feilong
+
 
 ## 0.1.1 - 2026-12-07
 
