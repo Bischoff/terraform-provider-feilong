@@ -326,6 +326,16 @@ func feilongVSwitchUpdate(ctx context.Context, d *schema.ResourceData, meta any)
 			return diag.Errorf("VSwitch Querying Error: %s", err)
 		}
 		users := maps.Keys(vswitchDetails.Output.AuthorizedUsers)
+		if len(users) == 0 {
+			d.Set("vlan_id", oldVLANid)
+			return diag.Diagnostics {
+				{
+					Severity:	diag.Warning,
+					Summary:	"VLAN Id Not Changed",
+					Detail:		"Feilong can only set the VLAN id of the users authorized on virtual switch " + vswitch + ", and it has none: the VLAN id is still " + strconv.Itoa(oldVLANid) + ".",
+				},
+			}
+		}
 		for _, user := range users {
 			userVLANid := feilong.UserVLANId {
 				UserId: user,
