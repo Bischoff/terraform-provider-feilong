@@ -1,4 +1,4 @@
-## 0.1.2 - (unreleased)
+## 0.1.2 - 2026-12-08
 
 BUGS:
  * documentation was not following the structure for providers
