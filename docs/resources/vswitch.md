@@ -41,6 +41,8 @@ The `feilong_vswitch` resource sections are optional. They may be used to define
  * `network_type` (optional): `IP` or `ETHERNET`.
  * `router` (optional): `NONROUTER` or `PRIROUTER`.
  * `vlan_id` (optional): VLAN identifier (1 to 4094).
+   Changing it later sets the VLAN identifier of the users authorized on the switch;
+   when there are none, the change is not applied and a warning is issued.
  * `port_type` (optional): `ACCESS` or `TRUNK`.
  * `gvrp` (optional): `GVRP` or `NOGVRP`.
  * `queue_mem` (optional): 1 to 8 (megabytes).

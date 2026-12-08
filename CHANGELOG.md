@@ -2,6 +2,7 @@
 
 BUGS:
  * documentation was not following the structure for providers
+ * VLAN id changes of vswitches without authorized users were silently ignored, they now give a warning
 
 FEATURES:
  * explain the operating system versions accepted by Feilong

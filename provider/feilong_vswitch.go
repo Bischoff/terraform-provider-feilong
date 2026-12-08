@@ -401,6 +401,10 @@ func (guest *FeilongVSwitch) Update(ctx context.Context, req resource.UpdateRequ
 			return
 		}
 		users := maps.Keys(vswitchDetails.Output.AuthorizedUsers)
+		if len(users) == 0 {
+			resp.Diagnostics.AddWarning("VLAN Id Not Changed", "Feilong can only set the VLAN id of the users authorized on virtual switch " + vswitch + ", and it has none: the VLAN id is still " + strconv.Itoa(oldVLANId) + ".")
+			// The planned value must be saved anyway, the next refresh will read the real one
+		}
 		for _, user := range users {
 			userVLANId := feilong.UserVLANId {
 				UserId: user,
