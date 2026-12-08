@@ -5,6 +5,7 @@ BUGS:
 
 FEATURES:
  * explain the operating system versions accepted by Feilong
+ * binaries for Linux on IBM Z (s390x) in the releases
 
 
 ## 0.1.1 - 2026-12-07

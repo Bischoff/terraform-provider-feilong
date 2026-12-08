@@ -35,6 +35,7 @@ builds:
     goarch:
       - amd64
       - arm64
+      - s390x
     # The main package path. Usually '.' for the current directory,
     # or './cmd/provider' if your main package is elsewhere.
     main: './'
